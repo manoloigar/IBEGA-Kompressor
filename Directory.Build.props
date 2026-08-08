@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <Company>IBEGA Development</Company>
+    <Product>IBEGA Kompressor</Product>
+    <Copyright>© IBEGA Development 2026</Copyright>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>

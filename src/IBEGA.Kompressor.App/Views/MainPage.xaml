@@ -1,0 +1,113 @@
+<Page
+    x:Class="IBEGA.Kompressor.App.Views.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
+    <Grid Padding="32" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Text="IBEGA Kompressor"
+                       Style="{StaticResource TitleTextBlockStyle}"
+                       FontWeight="Bold" />
+            <TextBlock Text="Compresión local de archivos — rápida, segura y sin nubes"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Action buttons -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="SelectFilesButton"
+                    Content="📁 Seleccionar archivos"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="OnSelectFilesClick" />
+            <Button x:Name="CompressButton"
+                    Content="🗜️ Comprimir todo"
+                    Click="OnCompressClick"
+                    IsEnabled="False" />
+            <Button x:Name="CancelButton"
+                    Content="❌ Cancelar"
+                    Click="OnCancelClick"
+                    IsEnabled="False" />
+            <Button x:Name="ClearButton"
+                    Content="🗑️ Limpiar"
+                    Click="OnClearClick"
+                    IsEnabled="False" />
+        </StackPanel>
+
+        <!-- File list -->
+        <ListView Grid.Row="2"
+                  x:Name="FileListView"
+                  SelectionMode="None"
+                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                  BorderThickness="1"
+                  CornerRadius="8">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Grid Padding="12,8" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        
+                        <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="20" />
+                        
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding InputPath}"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="2"
+                                   Text="{Binding Category}"
+                                   VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+
+                        <TextBlock Grid.Column="3"
+                                   Text="{Binding Status}"
+                                   VerticalAlignment="Center"
+                                   FontWeight="SemiBold" />
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!-- Progress -->
+        <StackPanel Grid.Row="3" Spacing="4">
+            <ProgressBar x:Name="OverallProgressBar"
+                         Minimum="0" Maximum="1"
+                         Value="0" />
+            <Grid>
+                <TextBlock x:Name="StatusText"
+                           Text="Listo"
+                           Style="{StaticResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="CountText"
+                           Text="0/0"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           HorizontalAlignment="Right" />
+            </Grid>
+        </StackPanel>
+
+        <!-- Results summary -->
+        <InfoBar Grid.Row="4"
+                 x:Name="ResultInfoBar"
+                 IsOpen="False"
+                 Severity="Success"
+                 Title="Compresión completada" />
+    </Grid>
+</Page>

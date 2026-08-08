@@ -1,0 +1,106 @@
+using IBEGA.Kompressor.Core.Models;
+
+namespace IBEGA.Kompressor.Tests.Models;
+
+/// <summary>
+/// Tests para los modelos del dominio.
+/// </summary>
+public class CompressionResultTests
+{
+    [Fact]
+    public void Successful_SetsCorrectProperties()
+    {
+        var result = CompressionResult.Successful(
+            outputPath: "output.pdf",
+            originalSize: 1000,
+            compressedSize: 600,
+            originalHash: "abc123",
+            compressedHash: "def456",
+            duration: TimeSpan.FromSeconds(2));
+
+        Assert.True(result.Success);
+        Assert.Equal("output.pdf", result.OutputPath);
+        Assert.Equal(1000, result.OriginalSizeBytes);
+        Assert.Equal(600, result.CompressedSizeBytes);
+        Assert.Null(result.ErrorMessage);
+    }
+
+    [Fact]
+    public void Failure_SetsCorrectProperties()
+    {
+        var result = CompressionResult.Failure("Something failed", 1000);
+
+        Assert.False(result.Success);
+        Assert.Equal("Something failed", result.ErrorMessage);
+        Assert.Equal(1000, result.OriginalSizeBytes);
+        Assert.Null(result.OutputPath);
+    }
+
+    [Theory]
+    [InlineData(1000, 600, 40.0)]   // 40% reduction
+    [InlineData(1000, 1000, 0.0)]   // No reduction
+    [InlineData(1000, 0, 100.0)]    // Full reduction
+    [InlineData(0, 0, 0.0)]         // Zero division protection
+    public void CompressionRatio_CalculatesCorrectly(long original, long compressed, double expected)
+    {
+        var result = CompressionResult.Successful(
+            "output", original, compressed, "h1", "h2", TimeSpan.Zero);
+
+        Assert.Equal(expected, result.CompressionRatio);
+    }
+}
+
+public class CompressionJobTests
+{
+    [Fact]
+    public void NewJob_HasUniqueId()
+    {
+        var job1 = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
+        var job2 = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
+
+        Assert.NotEqual(job1.Id, job2.Id);
+    }
+
+    [Fact]
+    public void NewJob_DefaultsPending()
+    {
+        var job = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
+        Assert.Equal(CompressionJobStatus.Pending, job.Status);
+    }
+
+    [Fact]
+    public void FileName_ExtractsFromPath()
+    {
+        var job = new CompressionJob
+        {
+            InputPath = @"C:\Users\test\Documents\report.pdf",
+            OutputPath = "output.pdf"
+        };
+
+        Assert.Equal("report.pdf", job.FileName);
+    }
+}
+
+public class ValidationReportTests
+{
+    [Fact]
+    public void Valid_CreatesCorrectReport()
+    {
+        var report = ValidationReport.Valid("file.pdf", 1024, "abc123");
+
+        Assert.True(report.IsValid);
+        Assert.True(report.HasValidSize);
+        Assert.True(report.HasValidHeaders);
+        Assert.Empty(report.Issues);
+    }
+
+    [Fact]
+    public void Invalid_CreatesCorrectReport()
+    {
+        var report = ValidationReport.Invalid("file.pdf", "Issue 1", "Issue 2");
+
+        Assert.False(report.IsValid);
+        Assert.Equal(2, report.Issues.Count);
+        Assert.Contains("Issue 1", report.Issues);
+    }
+}
