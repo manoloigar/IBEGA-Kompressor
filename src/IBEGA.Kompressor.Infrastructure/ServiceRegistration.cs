@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using IBEGA.Kompressor.Core.Services.Interfaces;
-using IBEGA.Kompressor.Core.ViewModels;
 
 namespace IBEGA.Kompressor.Infrastructure;
 
@@ -32,9 +31,6 @@ public static class ServiceRegistration
                 sp.GetRequiredService<ITempFileManager>(),
                 sp.GetServices<ICompressionService>(),
                 sp.GetRequiredService<ICompressionService>()));
-
-        // ViewModels como transient (cada vista obtiene su propia instancia)
-        services.AddTransient<MainViewModel>();
 
         return services;
     }

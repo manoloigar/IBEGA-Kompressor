@@ -24,6 +24,13 @@
             <TextBlock Text="Compresión local de archivos — rápida, segura y sin nubes"
                        Style="{StaticResource CaptionTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <InfoBar 
+                IsOpen="True" 
+                Severity="Warning" 
+                Title="Fase 1: Motor de validación (Passthrough)" 
+                Message="Los archivos se copian y validan para probar el flujo de la aplicación. Todavía no se aplica compresión real."
+                IsClosable="False" 
+                Margin="0,8,0,0"/>
         </StackPanel>
 
         <!-- Action buttons -->

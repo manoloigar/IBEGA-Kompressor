@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.UI.Xaml;
 using IBEGA.Kompressor.Core.Services.Interfaces;
-using IBEGA.Kompressor.Core.ViewModels;
+using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Infrastructure;
 
 namespace IBEGA.Kompressor.App;
@@ -13,7 +13,7 @@ namespace IBEGA.Kompressor.App;
 public partial class App : Application
 {
     private readonly IHost _host;
-    private Window? _window;
+    public static Window? MainWindow { get; private set; }
 
     public static IServiceProvider Services { get; private set; } = null!;
 
@@ -27,7 +27,8 @@ public partial class App : Application
                 // Registrar todos los servicios de IBEGA Kompressor
                 services.AddIBEGAKompressor();
 
-                // Registrar las vistas
+                // Registrar las vistas y ViewModels locales
+                services.AddTransient<ViewModels.MainViewModel>();
                 services.AddTransient<Views.MainPage>();
             })
             .Build();
@@ -45,8 +46,8 @@ public partial class App : Application
         var tempManager = Services.GetRequiredService<ITempFileManager>();
         tempManager.CleanupOrphans();
 
-        _window = new MainWindow();
-        _window.Activate();
+        MainWindow = new MainWindow();
+        MainWindow.Activate();
     }
 
     /// <summary>

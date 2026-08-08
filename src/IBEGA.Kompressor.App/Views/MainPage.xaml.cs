@@ -1,7 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
-using IBEGA.Kompressor.Core.ViewModels;
+using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.App.Views;
@@ -32,10 +32,7 @@ public sealed partial class MainPage : Page
         var picker = new FileOpenPicker();
 
         // WinUI 3 requiere inicializar el picker con el HWND de la ventana
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(
-            (Application.Current as App)!.GetType()
-                .GetProperty("_window", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.GetValue(Application.Current) as Window
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow 
             ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 

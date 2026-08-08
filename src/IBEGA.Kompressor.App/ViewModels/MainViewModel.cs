@@ -4,7 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
-namespace IBEGA.Kompressor.Core.ViewModels;
+namespace IBEGA.Kompressor.App.ViewModels;
 
 /// <summary>
 /// ViewModel principal de la aplicación.
