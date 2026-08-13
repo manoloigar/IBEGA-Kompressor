@@ -9,17 +9,32 @@ public sealed class CompressionJob
     /// <summary>Identificador único del trabajo.</summary>
     public Guid Id { get; } = Guid.NewGuid();
 
-    /// <summary>Ruta completa del archivo original (nunca se modifica).</summary>
-    public required string InputPath { get; init; }
+    /// <summary>Rutas completas de los archivos originales a comprimir.</summary>
+    public required IReadOnlyList<string> InputPaths { get; init; }
 
     /// <summary>Ruta completa donde se guardará el resultado.</summary>
-    public required string OutputPath { get; init; }
+    public required string OutputPath { get; set; }
 
-    /// <summary>Categoría detectada del archivo.</summary>
+    /// <summary>Categoría detectada del trabajo.</summary>
     public FileCategory Category { get; set; } = FileCategory.Unknown;
 
-    /// <summary>Nombre del archivo original (solo nombre, sin ruta).</summary>
-    public string FileName => Path.GetFileName(InputPath);
+    /// <summary>Nombre representativo del trabajo.</summary>
+    public string FileName 
+    {
+        get
+        {
+            if (InputPaths == null || InputPaths.Count == 0) return "EmptyJob";
+            if (InputPaths.Count == 1) return Path.GetFileName(InputPaths[0]);
+            
+            // Si todos están en el mismo directorio, usar el nombre del directorio
+            var firstDir = Path.GetDirectoryName(InputPaths[0]);
+            if (!string.IsNullOrEmpty(firstDir) && InputPaths.All(p => Path.GetDirectoryName(p) == firstDir))
+            {
+                return Path.GetFileName(firstDir) + ".zip";
+            }
+            return "Archive.zip";
+        }
+    }
 
     /// <summary>Tamaño del archivo original en bytes.</summary>
     public long OriginalSizeBytes { get; set; }

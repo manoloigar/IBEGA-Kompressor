@@ -44,7 +44,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var inputPath = CreateTestFile("input.txt", "Hello, IBEGA Kompressor!");
         var outputPath = Path.Combine(_outputDir, "output_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         var result = await _sut.ProcessAsync(job);
@@ -63,7 +63,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         var inputPath = CreateTestFile("original.txt", content);
         var originalHash = await _validationService.ComputeHashAsync(inputPath);
         var outputPath = Path.Combine(_outputDir, "original_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         await _sut.ProcessAsync(job);
@@ -80,7 +80,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var inputPath = CreateTestFile("temp_test.txt", "temp file test");
         var outputPath = Path.Combine(_outputDir, "temp_test_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         await _sut.ProcessAsync(job);
@@ -96,7 +96,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var inputPath = CreateTestFile("hash_test.txt", "Hash verification content");
         var outputPath = Path.Combine(_outputDir, "hash_test_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         var result = await _sut.ProcessAsync(job);
@@ -115,7 +115,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         var content = "Size verification content for IBEGA";
         var inputPath = CreateTestFile("size_test.txt", content);
         var outputPath = Path.Combine(_outputDir, "size_test_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         var result = await _sut.ProcessAsync(job);
@@ -131,7 +131,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var job = new CompressionJob
         {
-            InputPath = Path.Combine(_testDir, "nonexistent.txt"),
+            InputPaths = [Path.Combine(_testDir, "nonexistent.txt")],
             OutputPath = Path.Combine(_outputDir, "output.txt")
         };
 
@@ -149,7 +149,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var inputPath = CreateTestFile("cancel_test.txt", "cancel me");
         var outputPath = Path.Combine(_outputDir, "cancel_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
         var cts = new CancellationTokenSource();
         cts.Cancel(); // Cancel immediately
 
@@ -167,7 +167,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         // Arrange
         var inputPath = CreateTestFile("progress_test.txt", "progress content");
         var outputPath = Path.Combine(_outputDir, "progress_compressed.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
         var progressValues = new List<double>();
         var progress = new Progress<double>(p => progressValues.Add(p));
 
@@ -187,7 +187,7 @@ public sealed class CompressionOrchestratorTests : IDisposable
         var inputPath = CreateTestFile("dir_test.txt", "dir creation test");
         var nestedOutputDir = Path.Combine(_outputDir, "nested", "subdir");
         var outputPath = Path.Combine(nestedOutputDir, "output.txt");
-        var job = new CompressionJob { InputPath = inputPath, OutputPath = outputPath };
+        var job = new CompressionJob { InputPaths = [inputPath], OutputPath = outputPath };
 
         // Act
         await _sut.ProcessAsync(job);

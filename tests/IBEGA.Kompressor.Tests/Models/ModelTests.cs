@@ -55,8 +55,8 @@ public class CompressionJobTests
     [Fact]
     public void NewJob_HasUniqueId()
     {
-        var job1 = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
-        var job2 = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
+        var job1 = new CompressionJob { InputPaths = ["a.pdf"], OutputPath = "b.pdf" };
+        var job2 = new CompressionJob { InputPaths = ["a.pdf"], OutputPath = "b.pdf" };
 
         Assert.NotEqual(job1.Id, job2.Id);
     }
@@ -64,7 +64,7 @@ public class CompressionJobTests
     [Fact]
     public void NewJob_DefaultsPending()
     {
-        var job = new CompressionJob { InputPath = "a.pdf", OutputPath = "b.pdf" };
+        var job = new CompressionJob { InputPaths = ["a.pdf"], OutputPath = "b.pdf" };
         Assert.Equal(CompressionJobStatus.Pending, job.Status);
     }
 
@@ -73,7 +73,7 @@ public class CompressionJobTests
     {
         var job = new CompressionJob
         {
-            InputPath = @"C:\Users\test\Documents\report.pdf",
+            InputPaths = [@"C:\Users\test\Documents\report.pdf"],
             OutputPath = "output.pdf"
         };
 

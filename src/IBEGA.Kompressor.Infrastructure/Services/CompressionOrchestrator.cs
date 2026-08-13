@@ -47,25 +47,56 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         try
         {
             // ═══════════════════════════════════════════
-            // PASO 1: Categorizar el archivo
+            // PASO 1: Categorizar el trabajo
             // ═══════════════════════════════════════════
             cancellationToken.ThrowIfCancellationRequested();
 
             job.Status = CompressionJobStatus.Categorizing;
             progress?.Report(0.05);
 
-            var category = await _categorizationService.CategorizeAsync(job.InputPath, cancellationToken);
-            job.Category = category;
+            if (job.InputPaths == null || job.InputPaths.Count == 0)
+            {
+                throw new ValidationException("No se proporcionaron archivos de entrada.", string.Empty);
+            }
 
-            var inputInfo = new FileInfo(job.InputPath);
-            job.OriginalSizeBytes = inputInfo.Length;
+            var firstPath = job.InputPaths[0];
+            
+            // Si es un archivo individual, categorizamos. Si hay múltiples o es carpeta, asumimos Archive (para que caiga en ZIP)
+            if (job.InputPaths.Count == 1 && File.Exists(firstPath))
+            {
+                job.Category = await _categorizationService.CategorizeAsync(firstPath, cancellationToken);
+            }
+            else
+            {
+                job.Category = FileCategory.Archive; 
+            }
+
+            // Calcular tamaño total
+            long totalSize = 0;
+            foreach (var path in job.InputPaths)
+            {
+                if (File.Exists(path))
+                {
+                    totalSize += new FileInfo(path).Length;
+                }
+                else if (Directory.Exists(path))
+                {
+                    totalSize += GetDirectorySize(new DirectoryInfo(path));
+                }
+            }
+            job.OriginalSizeBytes = totalSize;
 
             progress?.Report(0.10);
 
             // ═══════════════════════════════════════════
             // PASO 2: Crear archivo temporal
             // ═══════════════════════════════════════════
-            var extension = Path.GetExtension(job.InputPath);
+            var service = SelectCompressionService(job.Category);
+            var extension = service is ZipCompressionService
+                ? ".zip"
+                : job.InputPaths.Count == 1 && File.Exists(firstPath)
+                    ? Path.GetExtension(firstPath)
+                    : ".zip";
             tempFilePath = _tempFileManager.CreateTempFile(extension);
 
             progress?.Report(0.15);
@@ -75,7 +106,14 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // ═══════════════════════════════════════════
             job.Status = CompressionJobStatus.Compressing;
 
-            var service = SelectCompressionService(category);
+            service = SelectCompressionService(job.Category);
+            
+            // Si vamos a comprimir a ZIP, asegurarnos de que el archivo final tenga extensión .zip
+            if (service is ZipCompressionService && !job.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                job.OutputPath = Path.ChangeExtension(job.OutputPath, ".zip");
+            }
+            job.OutputPath = GetAvailableOutputPath(job.OutputPath);
             var compressionProgress = new Progress<double>(p =>
             {
                 // Mapear progreso de compresión (0.15 - 0.70)
@@ -83,7 +121,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             });
 
             var compressionResult = await service.CompressAsync(
-                job.InputPath,
+                job.InputPaths,
                 tempFilePath,
                 options,
                 cancellationToken,
@@ -91,6 +129,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
 
             if (!compressionResult.Success)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 job.Status = CompressionJobStatus.Failed;
                 job.ErrorMessage = compressionResult.ErrorMessage;
                 return compressionResult;
@@ -104,7 +143,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             job.Status = CompressionJobStatus.Validating;
 
             var validationReport = await _validationService.GenerateReportAsync(
-                tempFilePath, category, cancellationToken);
+                tempFilePath, service.SupportedCategory, cancellationToken);
 
             if (!validationReport.IsValid)
             {
@@ -116,8 +155,13 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
 
             progress?.Report(0.85);
 
-            // Calcular hashes para verificación
-            var originalHash = await _validationService.ComputeHashAsync(job.InputPath, cancellationToken);
+            // Calcular hashes para verificación (el original solo si es archivo único)
+            string originalHash = string.Empty;
+            if (job.InputPaths.Count == 1 && File.Exists(firstPath))
+            {
+                originalHash = await _validationService.ComputeHashAsync(firstPath, cancellationToken);
+            }
+            
             var compressedHash = await _validationService.ComputeHashAsync(tempFilePath, cancellationToken);
 
             progress?.Report(0.90);
@@ -200,5 +244,50 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
     {
         var service = _compressionServices.FirstOrDefault(s => s.SupportedCategory == category);
         return service ?? _fallbackService;
+    }
+
+    private static long GetDirectorySize(DirectoryInfo d)
+    {
+        long size = 0;
+        try
+        {
+            // Sumar archivos
+            var fis = d.GetFiles();
+            foreach (var fi in fis)
+            {
+                size += fi.Length;
+            }
+            // Sumar subdirectorios
+            var dis = d.GetDirectories();
+            foreach (var di in dis)
+            {
+                size += GetDirectorySize(di);
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Ignorar archivos/carpetas sin permisos
+        }
+        return size;
+    }
+
+    private static string GetAvailableOutputPath(string outputPath)
+    {
+        if (!File.Exists(outputPath)) return outputPath;
+
+        var directory = Path.GetDirectoryName(outputPath) ?? string.Empty;
+        var fileName = Path.GetFileNameWithoutExtension(outputPath);
+        var extension = Path.GetExtension(outputPath);
+        var counter = 1;
+        string candidate;
+
+        do
+        {
+            candidate = Path.Combine(directory, $"{fileName}_{counter}{extension}");
+            counter++;
+        }
+        while (File.Exists(candidate));
+
+        return candidate;
     }
 }

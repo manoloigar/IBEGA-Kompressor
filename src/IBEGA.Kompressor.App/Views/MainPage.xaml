@@ -27,8 +27,8 @@
             <InfoBar 
                 IsOpen="True" 
                 Severity="Warning" 
-                Title="Fase 1: Motor de validación (Passthrough)" 
-                Message="Los archivos se copian y validan para probar el flujo de la aplicación. Todavía no se aplica compresión real."
+                Title="Fase 2: Compresión ZIP local"
+                Message="Los archivos se empaquetan en ZIP, se validan antes de guardarse y los originales no se modifican."
                 IsClosable="False" 
                 Margin="0,8,0,0"/>
         </StackPanel>

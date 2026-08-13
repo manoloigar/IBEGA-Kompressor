@@ -16,14 +16,14 @@ public interface ICompressionService
     /// <summary>
     /// Comprime un archivo de entrada y escribe el resultado en la ruta de salida.
     /// </summary>
-    /// <param name="inputPath">Ruta del archivo original (NO se modifica).</param>
+    /// <param name="inputPaths">Rutas de los archivos originales (NO se modifican).</param>
     /// <param name="outputPath">Ruta donde escribir el archivo comprimido.</param>
     /// <param name="options">Opciones de compresión.</param>
     /// <param name="cancellationToken">Token de cancelación.</param>
     /// <param name="progress">Progreso de la operación (0.0 a 1.0).</param>
     /// <returns>Resultado de la compresión.</returns>
     Task<CompressionResult> CompressAsync(
-        string inputPath,
+        IReadOnlyList<string> inputPaths,
         string outputPath,
         CompressionOptions options,
         CancellationToken cancellationToken = default,

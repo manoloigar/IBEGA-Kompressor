@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
@@ -113,6 +114,19 @@ public sealed class ValidationService : IValidationService
         if (!hasValidHeaders)
         {
             issues.Add($"Las cabeceras del archivo no corresponden al tipo esperado ({expectedCategory}).");
+        }
+        else if (expectedCategory == FileCategory.Archive)
+        {
+            // Validación profunda para ZIP
+            try
+            {
+                using var archive = ZipFile.OpenRead(filePath);
+                var entries = archive.Entries.Count; // Acceder fuerza la lectura del directorio central
+            }
+            catch (Exception ex)
+            {
+                issues.Add($"El archivo ZIP está corrupto o es inválido: {ex.Message}");
+            }
         }
 
         var fileInfo = new FileInfo(filePath);

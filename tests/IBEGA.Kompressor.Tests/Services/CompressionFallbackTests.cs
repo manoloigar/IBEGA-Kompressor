@@ -1,0 +1,183 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services.Interfaces;
+using IBEGA.Kompressor.Infrastructure.Services;
+using Moq;
+
+namespace IBEGA.Kompressor.Tests.Services;
+
+public class CompressionFallbackTests : IDisposable
+{
+    private readonly string _testDir;
+    private readonly TempFileManager _tempFileManager;
+    private readonly FileCategorizationService _categorizationService;
+    private readonly ValidationService _validationService;
+    private readonly ZipCompressionService _zipCompressionService;
+
+    public CompressionFallbackTests()
+    {
+        _testDir = Path.Combine(Path.GetTempPath(), "IBEGA_FallbackTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_testDir);
+
+        _tempFileManager = new TempFileManager();
+        _validationService = new ValidationService();
+        _categorizationService = new FileCategorizationService(_validationService);
+        _zipCompressionService = new ZipCompressionService();
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_testDir))
+        {
+            Directory.Delete(_testDir, true);
+        }
+    }
+
+    private string CreateTestFile(string extension, byte[] content)
+    {
+        var path = Path.Combine(_testDir, $"testfile{extension}");
+        File.WriteAllBytes(path, content);
+        return path;
+    }
+
+    private string GetFileHash(string path)
+    {
+        using var md5 = MD5.Create();
+        using var stream = File.OpenRead(path);
+        return BitConverter.ToString(md5.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    [Fact]
+    public async Task ProcessAsync_FallbackToZip_GeneratesZipAndKeepsOriginalData()
+    {
+        // 1. Arrange
+        var jpgContent = new byte[] { 0xFF, 0xD8, 0xFF, 1, 2, 3, 4, 5, 6, 7 };
+        var pdfContent = "%PDF-1.7\ncontenido de prueba"u8.ToArray();
+        var jpgPath = CreateTestFile(".jpg", jpgContent);
+        var pdfPath = CreateTestFile(".pdf", pdfContent);
+
+        var originalJpgHash = GetFileHash(jpgPath);
+        var originalPdfHash = GetFileHash(pdfPath);
+
+        // Crear Orchestrator con ZipCompressionService como fallback
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { _zipCompressionService },
+            _zipCompressionService);
+
+        var jpgOutput = Path.Combine(_testDir, "foto.jpg"); // Original requested output name
+        var pdfOutput = Path.Combine(_testDir, "documento.pdf");
+
+        var jpgJob = new CompressionJob { InputPaths = new[] { jpgPath }, OutputPath = jpgOutput };
+        var pdfJob = new CompressionJob { InputPaths = new[] { pdfPath }, OutputPath = pdfOutput };
+
+        // 2. Act
+        var resultJpg = await orchestrator.ProcessAsync(jpgJob);
+        var resultPdf = await orchestrator.ProcessAsync(pdfJob);
+
+        // 3. Assert - Seleccionar JPG/PDF genera .zip
+        Assert.True(resultJpg.Success);
+        Assert.True(resultPdf.Success);
+        
+        // Comprobar que la extensión final es .zip aunque se solicitara .jpg/.pdf
+        Assert.EndsWith(".zip", jpgJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".zip", pdfJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Assert - Abrir cada ZIP y extraer el original
+        var extractedJpgPath = Path.Combine(_testDir, "extracted.jpg");
+        ZipFile.ExtractToDirectory(jpgJob.OutputPath, Path.Combine(_testDir, "extracted_jpg"));
+        var extractedJpgFile = Directory.GetFiles(Path.Combine(_testDir, "extracted_jpg")).First();
+        
+        var extractedPdfPath = Path.Combine(_testDir, "extracted.pdf");
+        ZipFile.ExtractToDirectory(pdfJob.OutputPath, Path.Combine(_testDir, "extracted_pdf"));
+        var extractedPdfFile = Directory.GetFiles(Path.Combine(_testDir, "extracted_pdf")).First();
+
+        // 5. Assert - Comparar hash del archivo extraído contra el original
+        var extractedJpgHash = GetFileHash(extractedJpgFile);
+        var extractedPdfHash = GetFileHash(extractedPdfFile);
+
+        Assert.Equal(originalJpgHash, extractedJpgHash);
+        Assert.Equal(originalPdfHash, extractedPdfHash);
+
+        // 6. Assert - Confirmar que el original no cambió
+        Assert.Equal(originalJpgHash, GetFileHash(jpgPath));
+        Assert.Equal(originalPdfHash, GetFileHash(pdfPath));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_Cancellation_DeletesZip()
+    {
+        // 1. Arrange
+        var jpgPath = CreateTestFile(".jpg", new byte[1024 * 1024 * 5]); // 5MB to have time to cancel
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { _zipCompressionService },
+            _zipCompressionService);
+
+        var output = Path.Combine(_testDir, "canceled_output.jpg");
+        var job = new CompressionJob { InputPaths = new[] { jpgPath }, OutputPath = output };
+
+        var cts = new CancellationTokenSource();
+        
+        // Simular cancelación inyectada para detener en medio del proceso
+        cts.CancelAfter(5); // Muy rápido para intentar que se cancele durante compresión/validación
+
+        // 2. Act
+        var result = await orchestrator.ProcessAsync(job, cancellationToken: cts.Token);
+
+        // 3. Assert
+        Assert.False(result.Success);
+        Assert.Equal(CompressionJobStatus.Cancelled, job.Status);
+        
+        // El archivo final .zip NO debe existir (ni como temporal en testdir)
+        var possibleZipOutput = Path.ChangeExtension(output, ".zip");
+        Assert.False(File.Exists(possibleZipOutput));
+        Assert.False(File.Exists(output));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SpecificCompressorHasPriorityOverFallback()
+    {
+        // 1. Arrange
+        var jpgPath = CreateTestFile(".jpg", new byte[] { 0xFF, 0xD8, 0xFF, 1, 2, 3 });
+
+        // Crear un mock de un compresor de imágenes específico
+        var mockImageCompressor = new Mock<ICompressionService>();
+        mockImageCompressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Image);
+        mockImageCompressor.Setup(x => x.CompressAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CompressionOptions>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<double>>()))
+            .ReturnsAsync((IReadOnlyList<string> inputs, string output, CompressionOptions opt, CancellationToken ct, IProgress<double> p) => 
+            {
+                File.WriteAllBytes(output, new byte[] { 0xFF, 0xD8, 0xFF, 9, 9, 9 }); // Simula una imagen JPEG válida
+                return CompressionResult.Successful(output, 3, 3, "orig", "comp", TimeSpan.Zero);
+            });
+
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { mockImageCompressor.Object, _zipCompressionService },
+            _zipCompressionService);
+
+        var output = Path.Combine(_testDir, "foto.jpg");
+        var job = new CompressionJob { InputPaths = new[] { jpgPath }, OutputPath = output };
+
+        // 2. Act
+        var result = await orchestrator.ProcessAsync(job);
+
+        // 3. Assert
+        Assert.True(result.Success);
+        
+        // Como existe un compresor específico para imágenes, el resultado final DEBE mantener la extensión original solicitada
+        // y NO cambiarse a .zip.
+        Assert.EndsWith(".jpg", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        
+        // Verificar que se llamó al servicio especializado y no al fallback
+        var outputBytes = File.ReadAllBytes(job.OutputPath);
+        Assert.Equal(new byte[] { 0xFF, 0xD8, 0xFF, 9, 9, 9 }, outputBytes);
+    }
+}

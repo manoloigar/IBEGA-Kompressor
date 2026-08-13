@@ -20,7 +20,8 @@ public static class ServiceRegistration
         services.AddSingleton<IFileCategorizationService, Services.FileCategorizationService>();
         services.AddSingleton<ISettingsService, Services.SettingsService>();
 
-        // Servicio de compresión passthrough (fallback)
+        // Servicios de compresión (se usarán en orden o por categoría)
+        services.AddSingleton<ICompressionService, Services.ZipCompressionService>();
         services.AddSingleton<ICompressionService, Services.PassthroughCompressionService>();
 
         // Orquestador como singleton (usa los servicios inyectados)
@@ -30,7 +31,7 @@ public static class ServiceRegistration
                 sp.GetRequiredService<IValidationService>(),
                 sp.GetRequiredService<ITempFileManager>(),
                 sp.GetServices<ICompressionService>(),
-                sp.GetRequiredService<ICompressionService>()));
+                sp.GetServices<ICompressionService>().First(s => s is Services.ZipCompressionService)));
 
         return services;
     }

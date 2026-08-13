@@ -15,12 +15,16 @@ public sealed class PassthroughCompressionService : ICompressionService
 
     /// <inheritdoc />
     public async Task<CompressionResult> CompressAsync(
-        string inputPath,
+        IReadOnlyList<string> inputPaths,
         string outputPath,
         CompressionOptions options,
         CancellationToken cancellationToken = default,
         IProgress<double>? progress = null)
     {
+        if (inputPaths == null || inputPaths.Count == 0)
+            return CompressionResult.Failure("No se proporcionaron archivos de entrada.");
+            
+        var inputPath = inputPaths[0]; // Passthrough simple: solo procesa el primero
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
 

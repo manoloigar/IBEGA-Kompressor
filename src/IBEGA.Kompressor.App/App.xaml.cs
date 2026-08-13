@@ -36,18 +36,25 @@ public partial class App : Application
         Services = _host.Services;
     }
 
-    protected override async void OnLaunched(LaunchActivatedEventArgs args)
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        // Inicializar servicios
-        var settingsService = Services.GetRequiredService<ISettingsService>();
-        await settingsService.LoadAsync();
+        try
+        {
+            MainWindow = new MainWindow();
+            MainWindow.Activate();
 
-        // Limpiar temporales huérfanos de sesiones anteriores
-        var tempManager = Services.GetRequiredService<ITempFileManager>();
-        tempManager.CleanupOrphans();
+            // Inicializar servicios en background
+            var settingsService = Services.GetRequiredService<ISettingsService>();
+            _ = settingsService.LoadAsync();
 
-        MainWindow = new MainWindow();
-        MainWindow.Activate();
+            // Limpiar temporales huérfanos de sesiones anteriores
+            var tempManager = Services.GetRequiredService<ITempFileManager>();
+            tempManager.CleanupOrphans();
+        }
+        catch (Exception ex)
+        {
+            System.IO.File.WriteAllText(@"C:\Users\manol\IBEGA-Development\IBEGA Kompressor\startup_crash.log", ex.ToString());
+        }
     }
 
     /// <summary>

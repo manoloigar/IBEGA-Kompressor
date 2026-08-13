@@ -102,7 +102,7 @@ public partial class MainViewModel : ObservableObject
 
             var job = new CompressionJob
             {
-                InputPath = filePath,
+                InputPaths = [filePath],
                 OutputPath = outputPath
             };
 
