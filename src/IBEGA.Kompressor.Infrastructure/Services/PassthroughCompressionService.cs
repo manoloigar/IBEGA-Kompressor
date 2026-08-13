@@ -19,7 +19,7 @@ public sealed class PassthroughCompressionService : ICompressionService
         string outputPath,
         CompressionOptions options,
         CancellationToken cancellationToken = default,
-        IProgress<double>? progress = null)
+        IProgress<CompressionProgress>? progress = null)
     {
         if (inputPaths == null || inputPaths.Count == 0)
             return CompressionResult.Failure("No se proporcionaron archivos de entrada.");
@@ -37,7 +37,8 @@ public sealed class PassthroughCompressionService : ICompressionService
                 return CompressionResult.Failure($"El archivo de entrada no existe: {inputPath}");
             }
 
-            progress?.Report(0.1);
+            var fileName = Path.GetFileName(inputPath);
+            progress?.Report(new CompressionProgress(fileName, 0, 0.1, 0, 1));
 
             var inputInfo = new FileInfo(inputPath);
 
@@ -57,17 +58,17 @@ public sealed class PassthroughCompressionService : ICompressionService
                     if (inputInfo.Length > 0)
                     {
                         var progressValue = 0.1 + (0.8 * totalRead / inputInfo.Length);
-                        progress?.Report(progressValue);
+                        progress?.Report(new CompressionProgress(fileName, (double)totalRead / inputInfo.Length, progressValue, 0, 1));
                     }
                 }
             }
 
-            progress?.Report(0.9);
+            progress?.Report(new CompressionProgress(fileName, 1.0, 0.9, 1, 1));
 
             var outputInfo = new FileInfo(outputPath);
 
             sw.Stop();
-            progress?.Report(1.0);
+            progress?.Report(new CompressionProgress("Completado", 1.0, 1.0, 1, 1));
 
             return CompressionResult.Successful(
                 outputPath: outputPath,

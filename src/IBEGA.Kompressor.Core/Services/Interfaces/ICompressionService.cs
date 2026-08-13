@@ -27,7 +27,7 @@ public interface ICompressionService
         string outputPath,
         CompressionOptions options,
         CancellationToken cancellationToken = default,
-        IProgress<double>? progress = null);
+        IProgress<CompressionProgress>? progress = null);
 
     /// <summary>
     /// Verifica si este servicio puede procesar el archivo dado.

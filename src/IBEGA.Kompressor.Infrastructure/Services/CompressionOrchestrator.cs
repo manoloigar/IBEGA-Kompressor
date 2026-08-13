@@ -114,10 +114,14 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                 job.OutputPath = Path.ChangeExtension(job.OutputPath, ".zip");
             }
             job.OutputPath = GetAvailableOutputPath(job.OutputPath);
-            var compressionProgress = new Progress<double>(p =>
+            var compressionProgress = new Progress<CompressionProgress>(p =>
             {
                 // Mapear progreso de compresión (0.15 - 0.70)
-                progress?.Report(0.15 + (p * 0.55));
+                progress?.Report(0.15 + (p.OverallProgress * 0.55));
+                
+                // Actualizar info del archivo actual
+                job.CurrentFileProcessing = p.CurrentFile;
+                job.CurrentFileProgress = p.CurrentFileProgress;
             });
 
             var compressionResult = await service.CompressAsync(
@@ -135,6 +139,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                 return compressionResult;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(0.75);
 
             // ═══════════════════════════════════════════
@@ -175,6 +180,8 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             {
                 Directory.CreateDirectory(outputDir);
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Copiar (no mover, por si el temporal y destino están en volúmenes distintos)
             File.Copy(tempFilePath, job.OutputPath, overwrite: false);

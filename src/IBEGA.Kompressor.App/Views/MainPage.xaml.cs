@@ -43,26 +43,48 @@ public sealed partial class MainPage : Page
 
         if (files == null || files.Count == 0) return;
 
-        // Verificar que hay un directorio de salida configurado
-        var outputDir = _settingsService.OutputDirectory;
-        if (string.IsNullOrEmpty(outputDir))
-        {
-            // Pedir al usuario que seleccione uno
-            var folderPicker = new FolderPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
-            folderPicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-            folderPicker.FileTypeFilter.Add("*");
-
-            var folder = await folderPicker.PickSingleFolderAsync();
-            if (folder == null) return;
-
-            outputDir = folder.Path;
-            _settingsService.OutputDirectory = outputDir;
-            await _settingsService.SaveAsync();
-        }
+        var outputDir = await GetOutputDirectoryAsync(hwnd);
+        if (outputDir == null) return;
 
         _viewModel.AddFiles(files.Select(f => f.Path), outputDir);
         UpdateButtonStates();
+    }
+
+    private async void OnSelectFolderClick(object sender, RoutedEventArgs e)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow
+            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
+        var picker = new FolderPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+        picker.FileTypeFilter.Add("*");
+
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder == null) return;
+
+        var outputDir = await GetOutputDirectoryAsync(hwnd);
+        if (outputDir == null) return;
+
+        _viewModel.AddFolder(folder.Path, outputDir);
+        UpdateButtonStates();
+    }
+
+    private async Task<string?> GetOutputDirectoryAsync(nint hwnd)
+    {
+        var outputDir = _settingsService.OutputDirectory;
+        if (!string.IsNullOrEmpty(outputDir)) return outputDir;
+
+        var folderPicker = new FolderPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
+        folderPicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+        folderPicker.FileTypeFilter.Add("*");
+
+        var folder = await folderPicker.PickSingleFolderAsync();
+        if (folder == null) return null;
+
+        _settingsService.OutputDirectory = folder.Path;
+        await _settingsService.SaveAsync();
+        return folder.Path;
     }
 
     private async void OnCompressClick(object sender, RoutedEventArgs e)
@@ -79,10 +101,12 @@ public sealed partial class MainPage : Page
             : InfoBarSeverity.Warning;
         ResultInfoBar.Title = $"Procesados: {successCount}/{_viewModel.Results.Count}";
 
-        var totalSaved = _viewModel.Results
-            .Where(r => r.Success)
-            .Sum(r => r.OriginalSizeBytes - r.CompressedSizeBytes);
-        ResultInfoBar.Message = $"Ahorro total: {FormatBytes(totalSaved)}";
+        var totalOriginal = _viewModel.Results.Where(r => r.Success).Sum(r => r.OriginalSizeBytes);
+        var totalCompressed = _viewModel.Results.Where(r => r.Success).Sum(r => r.CompressedSizeBytes);
+        var totalSaved = totalOriginal - totalCompressed;
+        var percentage = totalOriginal > 0 ? ((double)totalSaved / totalOriginal) * 100 : 0;
+
+        ResultInfoBar.Message = $"Tamaño Original: {FormatBytes(totalOriginal)} | Tamaño Final: {FormatBytes(totalCompressed)} | Ahorro: {percentage:0.##}%";
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)

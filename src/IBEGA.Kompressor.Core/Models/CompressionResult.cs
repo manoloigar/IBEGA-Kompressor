@@ -24,6 +24,9 @@ public sealed class CompressionResult
             ? Math.Round((1.0 - (double)CompressedSizeBytes / OriginalSizeBytes) * 100, 2)
             : 0;
 
+    /// <summary>Porcentaje de ahorro (alias de CompressionRatio).</summary>
+    public double SavingsPercentage => CompressionRatio;
+
     /// <summary>Hash SHA-256 del archivo original.</summary>
     public string? OriginalHash { get; init; }
 

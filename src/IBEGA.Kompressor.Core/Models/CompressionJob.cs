@@ -1,11 +1,23 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 namespace IBEGA.Kompressor.Core.Models;
 
 /// <summary>
 /// Representa una tarea de compresión individual.
 /// Contiene toda la información necesaria para procesar un archivo.
 /// </summary>
-public sealed class CompressionJob
+public sealed class CompressionJob : INotifyPropertyChanged
 {
+    private FileCategory _category = FileCategory.Unknown;
+    private long _originalSizeBytes;
+    private CompressionJobStatus _status = CompressionJobStatus.Pending;
+    private string? _errorMessage;
+    private string? _currentFileProcessing;
+    private double _currentFileProgress;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     /// <summary>Identificador único del trabajo.</summary>
     public Guid Id { get; } = Guid.NewGuid();
 
@@ -16,7 +28,11 @@ public sealed class CompressionJob
     public required string OutputPath { get; set; }
 
     /// <summary>Categoría detectada del trabajo.</summary>
-    public FileCategory Category { get; set; } = FileCategory.Unknown;
+    public FileCategory Category
+    {
+        get => _category;
+        set => SetProperty(ref _category, value);
+    }
 
     /// <summary>Nombre representativo del trabajo.</summary>
     public string FileName 
@@ -37,16 +53,52 @@ public sealed class CompressionJob
     }
 
     /// <summary>Tamaño del archivo original en bytes.</summary>
-    public long OriginalSizeBytes { get; set; }
+    public long OriginalSizeBytes
+    {
+        get => _originalSizeBytes;
+        set => SetProperty(ref _originalSizeBytes, value);
+    }
+
+    /// <summary>Texto que indica la cantidad de archivos/rutas seleccionadas.</summary>
+    public string FileCountText => InputPaths != null ? $"{InputPaths.Count} elemento(s)" : "0 elementos";
 
     /// <summary>Momento en que se creó el trabajo.</summary>
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.Now;
 
     /// <summary>Estado actual del trabajo.</summary>
-    public CompressionJobStatus Status { get; set; } = CompressionJobStatus.Pending;
+    public CompressionJobStatus Status
+    {
+        get => _status;
+        set => SetProperty(ref _status, value);
+    }
 
     /// <summary>Mensaje de error si el trabajo falló.</summary>
-    public string? ErrorMessage { get; set; }
+    public string? ErrorMessage
+    {
+        get => _errorMessage;
+        set => SetProperty(ref _errorMessage, value);
+    }
+
+    /// <summary>Archivo actualmente en proceso de compresión.</summary>
+    public string? CurrentFileProcessing
+    {
+        get => _currentFileProcessing;
+        set => SetProperty(ref _currentFileProcessing, value);
+    }
+
+    /// <summary>Progreso del archivo actual (0.0 a 1.0).</summary>
+    public double CurrentFileProgress
+    {
+        get => _currentFileProgress;
+        set => SetProperty(ref _currentFileProgress, value);
+    }
+
+    private void SetProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
 }
 
 /// <summary>

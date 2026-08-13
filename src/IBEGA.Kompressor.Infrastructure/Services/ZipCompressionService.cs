@@ -20,7 +20,7 @@ public sealed class ZipCompressionService : ICompressionService
         string outputPath,
         CompressionOptions options,
         CancellationToken cancellationToken = default,
-        IProgress<double>? progress = null)
+        IProgress<CompressionProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(inputPaths);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -38,6 +38,7 @@ public sealed class ZipCompressionService : ICompressionService
 
             // Calcular tamaño total para reporte de progreso
             var filesToZip = new List<(string FilePath, string ZipEntryName)>();
+            var entryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var path in inputPaths)
             {
@@ -46,15 +47,17 @@ public sealed class ZipCompressionService : ICompressionService
                 if (File.Exists(path))
                 {
                     var fileInfo = new FileInfo(path);
+                    var entryName = ResolveCollision(fileInfo.Name, entryNames);
                     totalBytesToProcess += fileInfo.Length;
-                    filesToZip.Add((path, fileInfo.Name));
+                    filesToZip.Add((path, entryName));
+                    entryNames.Add(entryName);
                 }
                 else if (Directory.Exists(path))
                 {
                     var dirInfo = new DirectoryInfo(path);
                     var basePath = dirInfo.Parent?.FullName ?? dirInfo.FullName;
                     
-                    EnumerateDirectory(dirInfo, basePath, filesToZip, ref totalBytesToProcess);
+                    EnumerateDirectory(dirInfo, basePath, filesToZip, entryNames, ref totalBytesToProcess);
                 }
                 else
                 {
@@ -65,7 +68,10 @@ public sealed class ZipCompressionService : ICompressionService
             if (filesToZip.Count == 0)
                 return CompressionResult.Failure("No hay archivos válidos para comprimir.");
 
-            progress?.Report(0.05);
+            int totalFiles = filesToZip.Count;
+            int processedCount = 0;
+
+            progress?.Report(new CompressionProgress(string.Empty, 0, 0.05, processedCount, totalFiles));
 
             // Crear el ZIP
             await using (var zipStream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, true))
@@ -82,26 +88,45 @@ public sealed class ZipCompressionService : ICompressionService
 
                     var buffer = new byte[81920];
                     int bytesRead;
+                    long currentFileBytesProcessed = 0;
+                    long fileLength = new FileInfo(file.FilePath).Length;
 
                     while ((bytesRead = await fileStream.ReadAsync(buffer, cancellationToken)) > 0)
                     {
                         await entryStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
                         bytesProcessed += bytesRead;
+                        currentFileBytesProcessed += bytesRead;
 
                         if (totalBytesToProcess > 0)
                         {
-                            // Progreso de compresión (0.05 a 0.95)
-                            var progressValue = 0.05 + (0.90 * bytesProcessed / totalBytesToProcess);
-                            progress?.Report(progressValue);
+                            var overallProgress = 0.05 + (0.90 * bytesProcessed / totalBytesToProcess);
+                            var currentFileProgress = fileLength > 0 ? (double)currentFileBytesProcessed / fileLength : 1.0;
+                            
+                            progress?.Report(new CompressionProgress(
+                                file.ZipEntryName,
+                                currentFileProgress,
+                                overallProgress,
+                                processedCount,
+                                totalFiles));
                         }
                     }
+
+                    processedCount++;
+                    // Reportar después de cada archivo
+                    var finalOverall = totalBytesToProcess > 0 ? 0.05 + (0.90 * bytesProcessed / totalBytesToProcess) : 0.95;
+                    progress?.Report(new CompressionProgress(
+                        file.ZipEntryName,
+                        1.0,
+                        finalOverall,
+                        processedCount,
+                        totalFiles));
                 }
             }
 
-            progress?.Report(0.95);
+            progress?.Report(new CompressionProgress("Completando...", 1.0, 0.95, processedCount, totalFiles));
             var outputInfo = new FileInfo(outputPath);
             sw.Stop();
-            progress?.Report(1.0);
+            progress?.Report(new CompressionProgress("Completado", 1.0, 1.0, processedCount, totalFiles));
 
             return CompressionResult.Successful(
                 outputPath: outputPath,
@@ -130,6 +155,7 @@ public sealed class ZipCompressionService : ICompressionService
         DirectoryInfo dirInfo, 
         string basePath, 
         List<(string, string)> filesToZip, 
+        HashSet<string> entryNames,
         ref long totalBytes)
     {
         try
@@ -147,18 +173,40 @@ public sealed class ZipCompressionService : ICompressionService
                     throw new InvalidOperationException($"Ruta insegura detectada: {relativePath}");
                 }
 
+                relativePath = ResolveCollision(relativePath, entryNames);
                 filesToZip.Add((file.FullName, relativePath));
+                entryNames.Add(relativePath);
             }
 
             foreach (var subDir in dirInfo.GetDirectories())
             {
-                EnumerateDirectory(subDir, basePath, filesToZip, ref totalBytes);
+                EnumerateDirectory(subDir, basePath, filesToZip, entryNames, ref totalBytes);
             }
         }
         catch (UnauthorizedAccessException)
         {
             // Ignorar sin permisos para no abortar todo
         }
+    }
+
+    private static string ResolveCollision(string entryName, HashSet<string> existingNames)
+    {
+        if (!existingNames.Contains(entryName)) return entryName;
+        
+        var ext = Path.GetExtension(entryName);
+        var nameWithoutExt = entryName.Substring(0, entryName.Length - ext.Length);
+        
+        int counter = 1;
+        string candidate;
+        do
+        {
+            candidate = $"{nameWithoutExt}_{counter}{ext}";
+            counter++;
+        }
+        while (existingNames.Contains(candidate));
+        
+        Debug.WriteLine($"ZipCompressionService: Colisión resuelta. '{entryName}' renombrado a '{candidate}'.");
+        return candidate;
     }
 
     private static CompressionLevel MapQualityToCompressionLevel(int quality)

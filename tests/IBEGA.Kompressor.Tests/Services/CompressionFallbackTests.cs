@@ -149,8 +149,8 @@ public class CompressionFallbackTests : IDisposable
         // Crear un mock de un compresor de imágenes específico
         var mockImageCompressor = new Mock<ICompressionService>();
         mockImageCompressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Image);
-        mockImageCompressor.Setup(x => x.CompressAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CompressionOptions>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<double>>()))
-            .ReturnsAsync((IReadOnlyList<string> inputs, string output, CompressionOptions opt, CancellationToken ct, IProgress<double> p) => 
+        mockImageCompressor.Setup(x => x.CompressAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CompressionOptions>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<CompressionProgress>>()))
+            .ReturnsAsync((IReadOnlyList<string> inputs, string output, CompressionOptions opt, CancellationToken ct, IProgress<CompressionProgress> p) => 
             {
                 File.WriteAllBytes(output, new byte[] { 0xFF, 0xD8, 0xFF, 9, 9, 9 }); // Simula una imagen JPEG válida
                 return CompressionResult.Successful(output, 3, 3, "orig", "comp", TimeSpan.Zero);

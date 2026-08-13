@@ -80,25 +80,33 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Agrega archivos a la cola de compresión.
-    /// Se llama desde la View después de un file picker o drag&drop.
+    /// Se llama desde la View después de un file picker.
     /// </summary>
     public void AddFiles(IEnumerable<string> filePaths, string outputDirectory)
     {
-        foreach (var filePath in filePaths)
+        var selectedFiles = filePaths.Where(File.Exists).ToArray();
+        if (selectedFiles.Length == 0) return;
+
+        if (selectedFiles.Length > 1)
         {
-            if (!File.Exists(filePath)) continue;
+            var archiveName = GetArchiveName(selectedFiles);
+            var outputPath = GetAvailableOutputPath(
+                Path.Combine(outputDirectory, $"{archiveName}_compressed.zip"));
+
+            Jobs.Add(new CompressionJob
+            {
+                InputPaths = selectedFiles,
+                OutputPath = outputPath
+            });
+        }
+        else
+        {
+            var filePath = selectedFiles[0];
 
             var fileName = Path.GetFileNameWithoutExtension(filePath);
             var extension = Path.GetExtension(filePath);
-            var outputPath = Path.Combine(outputDirectory, $"{fileName}_compressed{extension}");
-
-            // Evitar sobrescribir resultados previos
-            var counter = 1;
-            while (File.Exists(outputPath))
-            {
-                outputPath = Path.Combine(outputDirectory, $"{fileName}_compressed_{counter}{extension}");
-                counter++;
-            }
+            var outputPath = GetAvailableOutputPath(
+                Path.Combine(outputDirectory, $"{fileName}_compressed{extension}"));
 
             var job = new CompressionJob
             {
@@ -110,6 +118,60 @@ public partial class MainViewModel : ObservableObject
         }
 
         TotalCount = Jobs.Count;
+    }
+
+    /// <summary>
+    /// Agrega una carpeta completa como un solo trabajo ZIP recursivo.
+    /// </summary>
+    public void AddFolder(string folderPath, string outputDirectory)
+    {
+        if (!Directory.Exists(folderPath)) return;
+
+        var normalizedPath = Path.TrimEndingDirectorySeparator(folderPath);
+        var folderName = Path.GetFileName(normalizedPath);
+        var outputPath = GetAvailableOutputPath(
+            Path.Combine(outputDirectory, $"{folderName}_compressed.zip"));
+
+        Jobs.Add(new CompressionJob
+        {
+            InputPaths = [normalizedPath],
+            OutputPath = outputPath
+        });
+
+        TotalCount = Jobs.Count;
+    }
+
+    private static string GetArchiveName(IReadOnlyList<string> filePaths)
+    {
+        var firstDirectory = Path.GetDirectoryName(filePaths[0]);
+        if (!string.IsNullOrWhiteSpace(firstDirectory)
+            && filePaths.All(path => string.Equals(
+                Path.GetDirectoryName(path), firstDirectory, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Path.GetFileName(firstDirectory);
+        }
+
+        return "Archive";
+    }
+
+    private static string GetAvailableOutputPath(string outputPath)
+    {
+        if (!File.Exists(outputPath)) return outputPath;
+
+        var directory = Path.GetDirectoryName(outputPath) ?? string.Empty;
+        var fileName = Path.GetFileNameWithoutExtension(outputPath);
+        var extension = Path.GetExtension(outputPath);
+        var counter = 1;
+        string candidate;
+
+        do
+        {
+            candidate = Path.Combine(directory, $"{fileName}_{counter}{extension}");
+            counter++;
+        }
+        while (File.Exists(candidate));
+
+        return candidate;
     }
 
     /// <summary>
