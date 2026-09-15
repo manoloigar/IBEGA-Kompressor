@@ -249,4 +249,30 @@ public class CompressionFallbackTests : IDisposable
         Assert.EndsWith(".jpg", jpgJob.OutputPath, StringComparison.OrdinalIgnoreCase);
         Assert.False(jpgJob.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_OfficeUsesServiceAndNotZipFallback()
+    {
+        // 1. Arrange
+        var docxPath = CreateTestFile(".docx", new byte[] { 0x50, 0x4B, 0x03, 0x04, 0, 0, 0, 0, 0, 0 }); // fake zip
+        var docxOutput = Path.Combine(_testDir, "doc.docx");
+
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new OfficeCompressionService(), _zipCompressionService },
+            _zipCompressionService);
+
+        var docxJob = new CompressionJob { InputPaths = [docxPath], OutputPath = docxOutput };
+
+        // 2. Act
+        var docxResult = await orchestrator.ProcessAsync(docxJob);
+
+        // 3. Assert - DOCX uses OfficeCompressionService. Since it's a fake ZIP, it will fail,
+        // but it PROVES it didn't use ZIP fallback because it doesn't have .zip extension
+        Assert.False(docxResult.Success);
+        Assert.EndsWith(".docx", docxJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(docxJob.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+    }
 }
