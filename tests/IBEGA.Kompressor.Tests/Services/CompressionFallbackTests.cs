@@ -81,7 +81,7 @@ public class CompressionFallbackTests : IDisposable
         // 3. Assert - Seleccionar JPG/PDF genera .zip
         Assert.True(resultJpg.Success);
         Assert.True(resultPdf.Success);
-        
+
         // Comprobar que la extensión final es .zip aunque se solicitara .jpg/.pdf
         Assert.EndsWith(".zip", jpgJob.OutputPath, StringComparison.OrdinalIgnoreCase);
         Assert.EndsWith(".zip", pdfJob.OutputPath, StringComparison.OrdinalIgnoreCase);
@@ -149,6 +149,7 @@ public class CompressionFallbackTests : IDisposable
         // Crear un mock de un compresor de imágenes específico
         var mockImageCompressor = new Mock<ICompressionService>();
         mockImageCompressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Image);
+        mockImageCompressor.Setup(x => x.CanProcess(It.IsAny<string>())).Returns(true);
         mockImageCompressor.Setup(x => x.CompressAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<CompressionOptions>(), It.IsAny<CancellationToken>(), It.IsAny<IProgress<CompressionProgress>>()))
             .ReturnsAsync((IReadOnlyList<string> inputs, string output, CompressionOptions opt, CancellationToken ct, IProgress<CompressionProgress> p) => 
             {
@@ -179,5 +180,73 @@ public class CompressionFallbackTests : IDisposable
         // Verificar que se llamó al servicio especializado y no al fallback
         var outputBytes = File.ReadAllBytes(job.OutputPath);
         Assert.Equal(new byte[] { 0xFF, 0xD8, 0xFF, 9, 9, 9 }, outputBytes);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SkippedResult_SetsSkippedStatusAndCreatesNoOutput()
+    {
+        var jpgPath = CreateTestFile(".jpg", new byte[] { 0xFF, 0xD8, 0xFF, 1, 2, 3 });
+        var outputPath = Path.Combine(_testDir, "foto.jpg");
+        var mockImageCompressor = new Mock<ICompressionService>();
+        mockImageCompressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Image);
+        mockImageCompressor.Setup(x => x.CanProcess(It.IsAny<string>())).Returns(true);
+        mockImageCompressor
+            .Setup(x => x.CompressAsync(
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<string>(),
+                It.IsAny<CompressionOptions>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<IProgress<CompressionProgress>>()))
+            .ReturnsAsync(CompressionResult.Skipped("Sin ahorro", 6));
+
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { mockImageCompressor.Object, _zipCompressionService },
+            _zipCompressionService);
+        var job = new CompressionJob { InputPaths = [jpgPath], OutputPath = outputPath };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.True(result.WasSkipped);
+        Assert.Equal(CompressionJobStatus.Skipped, job.Status);
+        Assert.False(File.Exists(outputPath));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_JpegUsesServiceAndPngUsesZipFallback()
+    {
+        // 1. Arrange
+        var jpgPath = CreateTestFile(".jpg", new byte[] { 0xFF, 0xD8, 0xFF, 1, 2, 3 });
+        var pngPath = CreateTestFile(".png", new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+
+        var jpgOutput = Path.Combine(_testDir, "out.jpg");
+        var pngOutput = Path.Combine(_testDir, "out.png");
+
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new JpegCompressionService(), _zipCompressionService },
+            _zipCompressionService);
+
+        var jpgJob = new CompressionJob { InputPaths = [jpgPath], OutputPath = jpgOutput };
+        var pngJob = new CompressionJob { InputPaths = [pngPath], OutputPath = pngOutput };
+
+        // 2. Act
+        var jpgResult = await orchestrator.ProcessAsync(jpgJob);
+        var pngResult = await orchestrator.ProcessAsync(pngJob);
+
+        // 3. Assert - PNG fallbacks to ZIP, so it will succeed and add .zip extension
+        Assert.True(pngResult.Success);
+        Assert.EndsWith(".zip", pngJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+
+        // JPG uses JpegCompressionService. Since it's a fake JPEG, it will fail,
+        // but it PROVES it didn't use ZIP because it doesn't have .zip extension
+        Assert.False(jpgResult.Success);
+        Assert.EndsWith(".jpg", jpgJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(jpgJob.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -125,5 +125,8 @@ public enum CompressionJobStatus
     Failed,
 
     /// <summary>Cancelado por el usuario.</summary>
-    Cancelled
+    Cancelled,
+
+    /// <summary>Omitido porque el resultado no reducía el tamaño.</summary>
+    Skipped
 }

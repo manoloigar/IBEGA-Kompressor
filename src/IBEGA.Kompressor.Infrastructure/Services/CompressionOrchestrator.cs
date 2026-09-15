@@ -91,7 +91,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // ═══════════════════════════════════════════
             // PASO 2: Crear archivo temporal
             // ═══════════════════════════════════════════
-            var service = SelectCompressionService(job.Category);
+            var service = SelectCompressionService(job.Category, firstPath);
             var extension = service is ZipCompressionService
                 ? ".zip"
                 : job.InputPaths.Count == 1 && File.Exists(firstPath)
@@ -106,7 +106,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // ═══════════════════════════════════════════
             job.Status = CompressionJobStatus.Compressing;
 
-            service = SelectCompressionService(job.Category);
+            service = SelectCompressionService(job.Category, firstPath);
             
             // Si vamos a comprimir a ZIP, asegurarnos de que el archivo final tenga extensión .zip
             if (service is ZipCompressionService && !job.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
@@ -134,6 +134,12 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             if (!compressionResult.Success)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (compressionResult.WasSkipped)
+                {
+                    job.Status = CompressionJobStatus.Skipped;
+                    job.ErrorMessage = compressionResult.ErrorMessage;
+                    return compressionResult;
+                }
                 job.Status = CompressionJobStatus.Failed;
                 job.ErrorMessage = compressionResult.ErrorMessage;
                 return compressionResult;
@@ -247,9 +253,10 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                || _fallbackService.CanProcess(string.Empty);
     }
 
-    private ICompressionService SelectCompressionService(FileCategory category)
+    private ICompressionService SelectCompressionService(FileCategory category, string inputPath)
     {
-        var service = _compressionServices.FirstOrDefault(s => s.SupportedCategory == category);
+        var service = _compressionServices.FirstOrDefault(s =>
+            s.SupportedCategory == category && s.CanProcess(inputPath));
         return service ?? _fallbackService;
     }
 

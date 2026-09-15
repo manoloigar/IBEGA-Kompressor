@@ -70,6 +70,34 @@ public class ZipCompressionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CompressAsync_FilesWithSameName_PreservesBothFiles()
+    {
+        var firstDirectory = Path.Combine(_testDir, "first");
+        var secondDirectory = Path.Combine(_testDir, "second");
+        Directory.CreateDirectory(firstDirectory);
+        Directory.CreateDirectory(secondDirectory);
+
+        var firstFile = Path.Combine(firstDirectory, "invoice.txt");
+        var secondFile = Path.Combine(secondDirectory, "invoice.txt");
+        await File.WriteAllTextAsync(firstFile, "first invoice");
+        await File.WriteAllTextAsync(secondFile, "second invoice");
+
+        var outputPath = Path.Combine(_outputDir, "output.zip");
+
+        var result = await _service.CompressAsync(
+            [firstFile, secondFile],
+            outputPath,
+            CompressionOptions.Default);
+
+        Assert.True(result.Success);
+
+        using var archive = ZipFile.OpenRead(outputPath);
+        Assert.Equal(2, archive.Entries.Count);
+        Assert.Contains(archive.Entries, entry => entry.FullName == "invoice.txt");
+        Assert.Contains(archive.Entries, entry => entry.FullName == "invoice_1.txt");
+    }
+
+    [Fact]
     public async Task CompressAsync_Directory_PreservesStructure()
     {
         // Arrange

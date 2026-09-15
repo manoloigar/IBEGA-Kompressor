@@ -69,6 +69,24 @@ public sealed partial class MainPage : Page
         UpdateButtonStates();
     }
 
+    private async void OnSelectOutputClick(object sender, RoutedEventArgs e)
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow
+            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
+
+        var folderPicker = new FolderPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
+        folderPicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+        folderPicker.FileTypeFilter.Add("*");
+
+        var folder = await folderPicker.PickSingleFolderAsync();
+        if (folder == null) return;
+
+        _settingsService.OutputDirectory = folder.Path;
+        await _settingsService.SaveAsync();
+        _viewModel.StatusMessage = $"Destino configurado: {folder.Path}";
+    }
+
     private async Task<string?> GetOutputDirectoryAsync(nint hwnd)
     {
         var outputDir = _settingsService.OutputDirectory;
@@ -95,18 +113,23 @@ public sealed partial class MainPage : Page
 
         // Mostrar resultado
         var successCount = _viewModel.Results.Count(r => r.Success);
+        var skippedCount = _viewModel.Results.Count(r => r.WasSkipped);
+        var failedCount = _viewModel.Results.Count - successCount - skippedCount;
         ResultInfoBar.IsOpen = true;
-        ResultInfoBar.Severity = successCount == _viewModel.Results.Count
+        ResultInfoBar.Severity = failedCount == 0
             ? InfoBarSeverity.Success
             : InfoBarSeverity.Warning;
-        ResultInfoBar.Title = $"Procesados: {successCount}/{_viewModel.Results.Count}";
+        ResultInfoBar.Title = skippedCount > 0
+            ? $"Comprimidos: {successCount} | Sin mejora: {skippedCount} | Errores: {failedCount}"
+            : $"Procesados: {successCount}/{_viewModel.Results.Count}";
 
         var totalOriginal = _viewModel.Results.Where(r => r.Success).Sum(r => r.OriginalSizeBytes);
         var totalCompressed = _viewModel.Results.Where(r => r.Success).Sum(r => r.CompressedSizeBytes);
-        var totalSaved = totalOriginal - totalCompressed;
-        var percentage = totalOriginal > 0 ? ((double)totalSaved / totalOriginal) * 100 : 0;
+        var difference = totalOriginal - totalCompressed;
+        var percentage = totalOriginal > 0 ? ((double)Math.Abs(difference) / totalOriginal) * 100 : 0;
+        var resultText = difference >= 0 ? "Ahorro" : "Incremento";
 
-        ResultInfoBar.Message = $"Tamaño Original: {FormatBytes(totalOriginal)} | Tamaño Final: {FormatBytes(totalCompressed)} | Ahorro: {percentage:0.##}%";
+        ResultInfoBar.Message = $"Tamaño Original: {FormatBytes(totalOriginal)} | Tamaño Final: {FormatBytes(totalCompressed)} | {resultText}: {percentage:0.##}%";
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)

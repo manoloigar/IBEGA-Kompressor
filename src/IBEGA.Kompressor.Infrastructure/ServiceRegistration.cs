@@ -21,6 +21,7 @@ public static class ServiceRegistration
         services.AddSingleton<ISettingsService, Services.SettingsService>();
 
         // Servicios de compresión (se usarán en orden o por categoría)
+        services.AddSingleton<ICompressionService, Services.JpegCompressionService>();
         services.AddSingleton<ICompressionService, Services.ZipCompressionService>();
         services.AddSingleton<ICompressionService, Services.PassthroughCompressionService>();
 

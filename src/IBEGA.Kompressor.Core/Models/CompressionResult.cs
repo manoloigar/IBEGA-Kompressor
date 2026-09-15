@@ -36,8 +36,14 @@ public sealed class CompressionResult
     /// <summary>Tiempo que tomó la compresión.</summary>
     public TimeSpan Duration { get; init; }
 
-    /// <summary>Mensaje de error (solo si falló).</summary>
+    /// <summary>Mensaje de error o motivo de omisión.</summary>
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// Indica que se evaluó el archivo, pero se descartó el resultado porque
+    /// no ofrecía una reducción de tamaño.
+    /// </summary>
+    public bool WasSkipped { get; init; }
 
     /// <summary>Momento en que se completó la operación.</summary>
     public DateTimeOffset CompletedAt { get; init; } = DateTimeOffset.Now;
@@ -66,6 +72,16 @@ public sealed class CompressionResult
     {
         Success = false,
         ErrorMessage = errorMessage,
+        OriginalSizeBytes = originalSize,
+        CompletedAt = DateTimeOffset.Now
+    };
+
+    /// <summary>Crea un resultado omitido sin modificar el archivo original.</summary>
+    public static CompressionResult Skipped(string reason, long originalSize) => new()
+    {
+        Success = false,
+        WasSkipped = true,
+        ErrorMessage = reason,
         OriginalSizeBytes = originalSize,
         CompletedAt = DateTimeOffset.Now
     };

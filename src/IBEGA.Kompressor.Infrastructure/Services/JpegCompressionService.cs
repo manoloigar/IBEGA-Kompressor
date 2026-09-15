@@ -1,0 +1,112 @@
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services.Interfaces;
+
+namespace IBEGA.Kompressor.Infrastructure.Services;
+
+/// <summary>
+/// Compresor JPEG local basado en los códecs nativos de Windows.
+/// Nunca conserva un candidato cuyo tamaño sea igual o mayor al original.
+/// </summary>
+public sealed class JpegCompressionService : ICompressionService
+{
+    public FileCategory SupportedCategory => FileCategory.Image;
+
+    public async Task<CompressionResult> CompressAsync(
+        IReadOnlyList<string> inputPaths,
+        string outputPath,
+        CompressionOptions options,
+        CancellationToken cancellationToken = default,
+        IProgress<CompressionProgress>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(inputPaths);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+
+        if (inputPaths.Count != 1 || !CanProcess(inputPaths[0]))
+        {
+            return CompressionResult.Failure("El compresor JPEG requiere un único archivo .jpg o .jpeg.");
+        }
+
+        var inputPath = inputPaths[0];
+        var inputInfo = new FileInfo(inputPath);
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 0, 0, 0, 1));
+
+            var inputFile = await StorageFile.GetFileFromPathAsync(inputPath);
+            var outputDirectory = Path.GetDirectoryName(outputPath);
+            if (string.IsNullOrWhiteSpace(outputDirectory))
+            {
+                return CompressionResult.Failure("La ruta de salida JPEG debe incluir un directorio.", inputInfo.Length);
+            }
+
+            Directory.CreateDirectory(outputDirectory);
+            var outputFolder = await StorageFolder.GetFolderFromPathAsync(outputDirectory);
+            var outputFile = await outputFolder.CreateFileAsync(
+                Path.GetFileName(outputPath),
+                CreationCollisionOption.ReplaceExisting);
+
+            using (var inputStream = await inputFile.OpenAsync(FileAccessMode.Read))
+            using (var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite))
+            {
+                outputStream.Size = 0;
+                var decoder = await BitmapDecoder.CreateAsync(inputStream);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                using var bitmap = await decoder.GetSoftwareBitmapAsync();
+                var encodingOptions = new BitmapPropertySet
+                {
+                    ["ImageQuality"] = new BitmapTypedValue(
+                        Math.Clamp(options.Quality, 0, 100) / 100f,
+                        PropertyType.Single)
+                };
+
+                var encoder = await BitmapEncoder.CreateAsync(
+                    BitmapEncoder.JpegEncoderId,
+                    outputStream,
+                    encodingOptions);
+                encoder.SetSoftwareBitmap(bitmap);
+                await encoder.FlushAsync();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var outputSize = new FileInfo(outputPath).Length;
+            if (outputSize >= inputInfo.Length)
+            {
+                File.Delete(outputPath);
+                return CompressionResult.Skipped(
+                    "El JPEG no se redujo; se descartó el resultado para no aumentar su tamaño.",
+                    inputInfo.Length);
+            }
+
+            progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
+            return CompressionResult.Successful(
+                outputPath,
+                inputInfo.Length,
+                outputSize,
+                string.Empty,
+                string.Empty,
+                TimeSpan.Zero);
+        }
+        catch (OperationCanceledException)
+        {
+            return CompressionResult.Failure("La compresión JPEG fue cancelada por el usuario.", inputInfo.Length);
+        }
+        catch (Exception ex)
+        {
+            return CompressionResult.Failure($"Error durante la compresión JPEG: {ex.Message}", inputInfo.Length);
+        }
+    }
+
+    public bool CanProcess(string filePath)
+    {
+        var extension = Path.GetExtension(filePath);
+        return string.Equals(extension, ".jpg", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase);
+    }
+}

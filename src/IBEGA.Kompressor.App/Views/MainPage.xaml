@@ -33,7 +33,7 @@
                 IsOpen="True" 
                 Severity="Warning" 
                 Title="Fase 2: Compresión ZIP local"
-                Message="Los archivos se empaquetan en ZIP, se validan antes de guardarse y los originales no se modifican."
+                Message="Los archivos se empaquetan en ZIP de forma segura (sin reducción garantizada de tamaño). Se validan antes de guardarse y los originales no se modifican."
                 IsClosable="False" 
                 Margin="0,8,0,0"/>
         </StackPanel>
@@ -47,6 +47,9 @@
             <Button x:Name="SelectFolderButton"
                     Content="📂 Seleccionar carpeta"
                     Click="OnSelectFolderClick" />
+            <Button x:Name="SelectOutputButton"
+                    Content="📍 Elegir destino"
+                    Click="OnSelectOutputClick" />
             <Button x:Name="CompressButton"
                     Content="🗜️ Comprimir todo"
                     Click="OnCompressClick"

@@ -16,7 +16,7 @@ public sealed class CompressionOptions
     /// <summary>
     /// Si se debe preservar los metadatos del archivo (EXIF, propiedades, etc.).
     /// </summary>
-    public bool PreserveMetadata { get; init; } = true;
+    public bool PreserveMetadata { get; init; } = false;
 
     /// <summary>
     /// Opciones por defecto para una compresión balanceada.
