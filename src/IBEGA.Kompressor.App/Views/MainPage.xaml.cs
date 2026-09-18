@@ -162,6 +162,27 @@ public sealed partial class MainPage : Page
             ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
     }
 
+    private async void OnExtractClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker();
+        var hwnd = GetWindowHandle();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+        picker.FileTypeFilter.Add(".ibk");
+        picker.FileTypeFilter.Add("*");
+
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+
+        _viewModel.Password = ProtectPasswordBox.Password;
+        await _viewModel.ExtractArchiveAsync(file.Path);
+    }
+
+    private void OnOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.OpenOutputFolder();
+    }
+
     private void OnPasswordChanged(object sender, RoutedEventArgs e)
     {
         _viewModel.Password = ProtectPasswordBox.Password;
@@ -239,6 +260,8 @@ public sealed partial class MainPage : Page
         ClearButton.IsEnabled = !_viewModel.IsProcessing && _viewModel.Jobs.Count > 0;
         SelectFilesButton.IsEnabled = !_viewModel.IsProcessing;
         SelectFolderButton.IsEnabled = !_viewModel.IsProcessing;
+        ExtractButton.IsEnabled = !_viewModel.IsProcessing;
+        OpenFolderButton.IsEnabled = !_viewModel.IsProcessing;
         ProtectCheckBox.IsEnabled = !_viewModel.IsProcessing;
         PowerComboBox.IsEnabled = !_viewModel.IsProcessing;
     }

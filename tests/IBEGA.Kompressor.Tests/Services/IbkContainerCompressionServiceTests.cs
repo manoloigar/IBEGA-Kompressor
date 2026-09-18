@@ -106,6 +106,27 @@ public sealed class IbkContainerCompressionServiceTests : IDisposable
     {
         Assert.Equal(expectedLevel, IbkContainerCompressionService.MapQualityToZstdLevel(quality));
     }
+
+    [Fact]
+    public async Task CanExtract_AndRequiresPassword_DetectEncryptedHeader()
+    {
+        var input = Path.Combine(_testDir, "note.txt");
+        await File.WriteAllTextAsync(input, string.Concat(Enumerable.Repeat("texto ", 80)));
+        var plain = Path.Combine(_testDir, "plain.ibk");
+        var secret = Path.Combine(_testDir, "secret.ibk");
+
+        Assert.True((await _service.CompressAsync([input], plain, CompressionOptions.Default)).Success);
+        Assert.True((await _service.CompressAsync(
+            [input],
+            secret,
+            CompressionOptions.FromPower(CompressionPower.Fast, "clave"))).Success);
+
+        Assert.True(_service.CanExtract(plain));
+        Assert.False(_service.RequiresPassword(plain));
+        Assert.True(_service.CanExtract(secret));
+        Assert.True(_service.RequiresPassword(secret));
+        Assert.False(_service.CanExtract(input));
+    }
 }
 
 public sealed class CompressionOptionsTests

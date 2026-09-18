@@ -11,7 +11,13 @@ public interface IArchiveContainerService : ICompressionService
     /// <summary>Extensión de salida incluyendo el punto, por ejemplo <c>.ibk</c>.</summary>
     string ArchiveExtension { get; }
 
-    /// <summary>Extrae un contenedor creado por este servicio. Usado para validación y pruebas.</summary>
+    /// <summary>True si el archivo es un contenedor de este servicio.</summary>
+    bool CanExtract(string archivePath);
+
+    /// <summary>True si el contenedor está cifrado y hace falta contraseña.</summary>
+    bool RequiresPassword(string archivePath);
+
+    /// <summary>Extrae un contenedor creado por este servicio.</summary>
     Task ExtractAsync(
         string archivePath,
         string destinationDirectory,

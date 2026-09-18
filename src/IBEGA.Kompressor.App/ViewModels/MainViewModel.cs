@@ -13,6 +13,7 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly ICompressionOrchestrator _orchestrator;
     private readonly ISettingsService _settingsService;
+    private readonly IArchiveContainerService _archiveService;
     private CancellationTokenSource? _cts;
 
     public ObservableCollection<CompressionJob> Jobs { get; } = [];
@@ -132,10 +133,12 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel(
         ICompressionOrchestrator orchestrator,
-        ISettingsService settingsService)
+        ISettingsService settingsService,
+        IArchiveContainerService archiveService)
     {
         _orchestrator = orchestrator;
         _settingsService = settingsService;
+        _archiveService = archiveService;
         _outputDirectory = settingsService.OutputDirectory ?? string.Empty;
         _powerIndex = (int)CompressionOptions.PowerFromQuality(settingsService.DefaultQuality);
     }
@@ -345,6 +348,84 @@ public partial class MainViewModel : ObservableObject
 
         var sign = bytes < 0 ? "-" : "";
         return $"{sign}{size:0.##} {suffixes[order]}";
+    }
+
+    public async Task ExtractArchiveAsync(string archivePath)
+    {
+        if (IsProcessing) return;
+
+        if (!_archiveService.CanExtract(archivePath))
+        {
+            StatusMessage = "Ese archivo no es un contenedor IBK.";
+            return;
+        }
+
+        if (_archiveService.RequiresPassword(archivePath) && string.IsNullOrWhiteSpace(Password))
+        {
+            StatusMessage = "Este .ibk está cifrado. Escribe la contraseña y vuelve a extraer.";
+            return;
+        }
+
+        var destination = GetAvailableExtractDirectory(archivePath);
+        IsProcessing = true;
+        try
+        {
+            StatusMessage = $"Extrayendo: {Path.GetFileName(archivePath)}";
+            var options = CompressionOptions.FromQuality(
+                _settingsService.DefaultQuality,
+                string.IsNullOrWhiteSpace(Password) ? null : Password);
+            await _archiveService.ExtractAsync(archivePath, destination, options);
+            StatusMessage = $"Extraído en: {destination}";
+            OutputDirectory = Path.GetDirectoryName(destination) ?? OutputDirectory;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"No se pudo extraer: {ex.Message}";
+        }
+        finally
+        {
+            IsProcessing = false;
+        }
+    }
+
+    public void OpenOutputFolder()
+    {
+        var folder = Results.LastOrDefault(r => r.Success && !string.IsNullOrWhiteSpace(r.OutputPath))?.OutputPath;
+        var directory = folder != null
+            ? Path.GetDirectoryName(folder)
+            : OutputDirectory;
+
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            StatusMessage = "Todavía no hay una carpeta de destino para abrir.";
+            return;
+        }
+
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = directory,
+            UseShellExecute = true
+        });
+    }
+
+    private string GetAvailableExtractDirectory(string archivePath)
+    {
+        var parent = OutputDirectory;
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+        {
+            parent = Path.GetDirectoryName(archivePath) ?? Path.GetTempPath();
+        }
+
+        var name = Path.GetFileNameWithoutExtension(archivePath) + "_extracted";
+        var destination = Path.Combine(parent, name);
+        var counter = 1;
+        while (Directory.Exists(destination) || File.Exists(destination))
+        {
+            destination = Path.Combine(parent, $"{name}_{counter}");
+            counter++;
+        }
+
+        return destination;
     }
 
     private bool CanCompress() => Jobs.Count > 0 && !IsProcessing;

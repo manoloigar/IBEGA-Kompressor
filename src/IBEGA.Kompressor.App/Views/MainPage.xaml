@@ -57,6 +57,12 @@
                     Content="Limpiar"
                     Click="OnClearClick"
                     IsEnabled="False" />
+            <Button x:Name="ExtractButton"
+                    Content="Extraer .ibk"
+                    Click="OnExtractClick" />
+            <Button x:Name="OpenFolderButton"
+                    Content="Abrir destino"
+                    Click="OnOpenFolderClick" />
         </StackPanel>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16">

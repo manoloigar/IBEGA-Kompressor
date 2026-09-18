@@ -23,7 +23,7 @@ Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guard
 - Procesamiento local: los archivos no salen de la máquina
 - Nunca sobrescribe originales
 - Cifrado opcional en el mismo botón de comprimir (la clave no se guarda)
-- UI de un solo paso: destino, potencia (Rápida / Equilibrada / Máxima) y candado
+- Extraer `.ibk` (con la misma clave si está protegido) y abrir la carpeta de destino
 
 ## Desarrollo
 

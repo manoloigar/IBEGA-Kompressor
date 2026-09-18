@@ -113,6 +113,33 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     }
 
     /// <inheritdoc />
+    public bool CanExtract(string archivePath)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
+        {
+            return false;
+        }
+
+        Span<byte> prefix = stackalloc byte[4];
+        using var stream = File.OpenRead(archivePath);
+        var read = stream.Read(prefix);
+        return read >= 4 && IbkContainerFormat.HasMagic(prefix);
+    }
+
+    /// <inheritdoc />
+    public bool RequiresPassword(string archivePath)
+    {
+        if (!CanExtract(archivePath))
+        {
+            return false;
+        }
+
+        using var stream = File.OpenRead(archivePath);
+        var header = IbkContainerFormat.ReadHeader(stream);
+        return header.Encrypted;
+    }
+
+    /// <inheritdoc />
     public async Task ExtractAsync(
         string archivePath,
         string destinationDirectory,

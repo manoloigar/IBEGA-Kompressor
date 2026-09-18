@@ -152,6 +152,21 @@ public sealed class ZipCompressionService : IArchiveContainerService
     }
 
     /// <inheritdoc />
+    public bool CanExtract(string archivePath)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
+        {
+            return false;
+        }
+
+        var extension = Path.GetExtension(archivePath);
+        return extension.Equals(".zip", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
+    public bool RequiresPassword(string archivePath) => false;
+
+    /// <inheritdoc />
     public async Task ExtractAsync(
         string archivePath,
         string destinationDirectory,
