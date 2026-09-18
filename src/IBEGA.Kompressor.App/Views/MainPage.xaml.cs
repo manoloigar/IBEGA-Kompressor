@@ -29,7 +29,8 @@ public sealed partial class MainPage : Page
         FileListView.ItemsSource = _viewModel.Jobs;
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         ProtectCheckBox.IsChecked = _viewModel.ProtectWithPassword;
-        DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+        DestinationText.Text = _viewModel.OutputDirectoryDisplay;
+        UpdateEmptyState();
         Unloaded += OnUnloaded;
     }
 
@@ -37,7 +38,7 @@ public sealed partial class MainPage : Page
     {
         base.OnNavigatedTo(e);
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
-        DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+        DestinationText.Text = _viewModel.OutputDirectoryDisplay;
         UpdateButtonStates();
     }
 
@@ -263,7 +264,7 @@ public sealed partial class MainPage : Page
                     UpdateButtonStates();
                     break;
                 case nameof(MainViewModel.OutputDirectoryDisplay):
-                    DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+                    DestinationText.Text = _viewModel.OutputDirectoryDisplay;
                     break;
             }
         });
@@ -280,6 +281,14 @@ public sealed partial class MainPage : Page
         OpenFolderButton.IsEnabled = !_viewModel.IsProcessing;
         ProtectCheckBox.IsEnabled = !_viewModel.IsProcessing;
         PowerComboBox.IsEnabled = !_viewModel.IsProcessing;
+        UpdateEmptyState();
+    }
+
+    private void UpdateEmptyState()
+    {
+        var hasJobs = _viewModel.Jobs.Count > 0;
+        EmptyStatePanel.Visibility = hasJobs ? Visibility.Collapsed : Visibility.Visible;
+        FileListView.Visibility = hasJobs ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static string FormatBytes(long bytes)

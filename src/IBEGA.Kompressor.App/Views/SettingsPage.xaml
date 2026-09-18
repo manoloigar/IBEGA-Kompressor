@@ -5,12 +5,12 @@
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
 
     <ScrollViewer>
-        <StackPanel Padding="32" Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
+        <StackPanel Padding="28,20" Spacing="24" MaxWidth="640" HorizontalAlignment="Left">
             <StackPanel Spacing="4">
                 <TextBlock Text="Ajustes"
                            Style="{StaticResource TitleTextBlockStyle}"
-                           FontWeight="Bold" />
-                <TextBlock Text="Se guardan en este equipo. La contraseña AES nunca se guarda."
+                           FontWeight="SemiBold" />
+                <TextBlock Text="Solo en este equipo. La clave AES no se guarda nunca."
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
@@ -32,16 +32,16 @@
                 <ComboBox x:Name="PowerComboBox"
                           MinWidth="220"
                           SelectionChanged="OnPowerSelectionChanged">
-                    <ComboBoxItem Content="Rápida" />
-                    <ComboBoxItem Content="Equilibrada" />
-                    <ComboBoxItem Content="Máxima" />
+                    <ComboBoxItem Content="Rápida — menos espera" />
+                    <ComboBoxItem Content="Equilibrada — recomendada" />
+                    <ComboBoxItem Content="Máxima — más reducción" />
                 </ComboBox>
             </StackPanel>
 
             <ToggleSwitch x:Name="OpenFolderToggle"
-                          Header="Abrir el destino al terminar"
-                          OffContent="No"
-                          OnContent="Sí"
+                          Header="Al terminar"
+                          OffContent="No abrir la carpeta"
+                          OnContent="Abrir la carpeta de destino"
                           Toggled="OnOpenFolderToggled" />
         </StackPanel>
     </ScrollViewer>

@@ -7,9 +7,12 @@
     <NavigationView x:Name="RootNav"
                     IsSettingsVisible="False"
                     IsBackButtonVisible="Collapsed"
-                    PaneDisplayMode="Left"
-                    OpenPaneLength="200"
+                    PaneDisplayMode="LeftCompact"
+                    IsPaneOpen="False"
+                    CompactPaneLength="52"
+                    OpenPaneLength="188"
                     IsPaneToggleButtonVisible="True"
+                    PaneTitle="IBEGA"
                     ItemInvoked="OnNavigationItemInvoked"
                     Loaded="OnNavigationLoaded">
         <NavigationView.MenuItems>

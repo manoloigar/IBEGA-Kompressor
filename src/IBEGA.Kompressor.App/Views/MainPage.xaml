@@ -12,9 +12,8 @@
         <converters:StringToVisibilityConverter x:Key="StringToVisibilityConverter" />
     </Page.Resources>
 
-    <Grid Padding="32" RowSpacing="16" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+    <Grid Padding="28,20,28,20" RowSpacing="14" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -22,141 +21,180 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Spacing="4">
-            <TextBlock Text="IBEGA Kompressor"
-                       Style="{StaticResource TitleTextBlockStyle}"
-                       FontWeight="Bold" />
-            <TextBlock Text="JPEG, PNG, BMP, TIFF, WebP, PDF y Office en local. Carpetas y lotes van a .ibk."
-                       Style="{StaticResource CaptionTextBlockStyle}"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock x:Name="DestinationText"
-                       Style="{StaticResource CaptionTextBlockStyle}"
-                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-        </StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="2">
+                <TextBlock Text="Comprimir"
+                           Style="{StaticResource TitleTextBlockStyle}"
+                           FontWeight="SemiBold" />
+                <TextBlock Text="Local, sin nube. Los originales no se tocan."
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <Button Grid.Column="1"
+                    x:Name="SelectOutputButton"
+                    VerticalAlignment="Center"
+                    Click="OnSelectOutputClick">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Guardar en"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="DestinationText"
+                               MaxWidth="280"
+                               TextTrimming="CharacterEllipsis"
+                               FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
+        </Grid>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-            <Button x:Name="SelectFilesButton"
-                    Content="Elegir archivos"
-                    Style="{StaticResource AccentButtonStyle}"
-                    Click="OnSelectFilesClick" />
-            <Button x:Name="SelectFolderButton"
-                    Content="Elegir carpeta"
-                    Click="OnSelectFolderClick" />
-            <Button x:Name="SelectOutputButton"
-                    Content="Elegir destino"
-                    Click="OnSelectOutputClick" />
-            <Button x:Name="CompressButton"
-                    Content="Comprimir"
-                    Click="OnCompressClick"
-                    IsEnabled="False" />
-            <Button x:Name="CancelButton"
-                    Content="Cancelar"
-                    Click="OnCancelClick"
-                    IsEnabled="False" />
-            <Button x:Name="ClearButton"
-                    Content="Limpiar"
-                    Click="OnClearClick"
-                    IsEnabled="False" />
-            <Button x:Name="ExtractButton"
-                    Content="Extraer .ibk"
-                    Click="OnExtractClick" />
-            <Button x:Name="OpenFolderButton"
-                    Content="Abrir destino"
-                    Click="OnOpenFolderClick" />
-        </StackPanel>
+        <Grid Grid.Row="1" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="220" />
+            </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16">
-            <StackPanel Spacing="4" MinWidth="180">
-                <TextBlock Text="Potencia"
-                           Style="{StaticResource CaptionTextBlockStyle}" />
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="SelectFilesButton"
+                        Content="Añadir archivos"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="OnSelectFilesClick" />
+                <Button x:Name="SelectFolderButton"
+                        Content="Añadir carpeta"
+                        Click="OnSelectFolderClick" />
+                <Button x:Name="ExtractButton"
+                        Content="Extraer .ibk"
+                        Click="OnExtractClick" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Spacing="6">
                 <ComboBox x:Name="PowerComboBox"
-                          MinWidth="180"
+                          Header="Potencia"
+                          HorizontalAlignment="Stretch"
                           SelectionChanged="OnPowerSelectionChanged">
                     <ComboBoxItem Content="Rápida" />
                     <ComboBoxItem Content="Equilibrada" />
                     <ComboBoxItem Content="Máxima" />
                 </ComboBox>
-            </StackPanel>
-            <StackPanel Spacing="4" MinWidth="220">
                 <CheckBox x:Name="ProtectCheckBox"
-                          Content="Proteger con clave AES-256"
+                          Content="Cifrar .ibk"
                           Checked="OnProtectChecked"
                           Unchecked="OnProtectUnchecked" />
                 <PasswordBox x:Name="ProtectPasswordBox"
-                             PlaceholderText="Contraseña (opcional)"
-                             PasswordChanged="OnPasswordChanged"
-                             Width="220"
-                             HorizontalAlignment="Left" />
+                             PlaceholderText="Clave AES-256"
+                             PasswordChanged="OnPasswordChanged" />
             </StackPanel>
-        </StackPanel>
+        </Grid>
 
-        <ListView Grid.Row="3"
-                  x:Name="FileListView"
-                  SelectionMode="None"
-                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                  BorderThickness="1"
-                  CornerRadius="8">
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <Grid Padding="12,8" ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+        <Grid Grid.Row="2">
+            <Border x:Name="EmptyStatePanel"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="24">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                    <FontIcon Glyph="&#xE8A5;" FontSize="32" />
+                    <TextBlock Text="Suelta archivos o una carpeta"
+                               HorizontalAlignment="Center"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="JPEG, PNG, PDF y Office se recomprimen. El resto sale en .ibk."
+                               HorizontalAlignment="Center"
+                               TextWrapping="Wrap"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
 
-                        <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="20" />
+            <ListView x:Name="FileListView"
+                      SelectionMode="None"
+                      Visibility="Collapsed"
+                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                      BorderThickness="1"
+                      CornerRadius="8">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="12,8" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding FileCountText}"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                       TextTrimming="CharacterEllipsis" />
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0"
-                                        Visibility="{Binding CurrentFileProcessing, Converter={StaticResource StringToVisibilityConverter}, FallbackValue=Collapsed}">
-                                <ProgressBar Value="{Binding CurrentFileProgress}" Maximum="1" Width="100" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding CurrentFileProcessing}"
+                            <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="18" />
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding FileCountText}"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           TextTrimming="CharacterEllipsis"
-                                           MaxWidth="200" />
+                                           TextTrimming="CharacterEllipsis" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0"
+                                            Visibility="{Binding CurrentFileProcessing, Converter={StaticResource StringToVisibilityConverter}, FallbackValue=Collapsed}">
+                                    <ProgressBar Value="{Binding CurrentFileProgress}" Maximum="1" Width="100" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CurrentFileProcessing}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxWidth="200" />
+                                </StackPanel>
                             </StackPanel>
-                        </StackPanel>
 
-                        <TextBlock Grid.Column="2"
-                                   Text="{Binding Category}"
-                                   VerticalAlignment="Center"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding StatusDetail}"
+                                       VerticalAlignment="Center"
+                                       FontWeight="SemiBold"
+                                       TextWrapping="Wrap"
+                                       MaxWidth="280" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
 
-                        <TextBlock Grid.Column="3"
-                                   Text="{Binding StatusDetail}"
-                                   VerticalAlignment="Center"
-                                   FontWeight="SemiBold"
-                                   TextWrapping="Wrap"
-                                   MaxWidth="260" />
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+        <Grid Grid.Row="3" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Spacing="4">
+                <ProgressBar x:Name="OverallProgressBar"
+                             Minimum="0" Maximum="1"
+                             Value="0" />
+                <Grid>
+                    <TextBlock x:Name="StatusText"
+                               Text="Listo"
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                    <TextBlock x:Name="CountText"
+                               Text="0/0"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               HorizontalAlignment="Right" />
+                </Grid>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="ClearButton"
+                        Content="Limpiar"
+                        Click="OnClearClick"
+                        IsEnabled="False" />
+                <Button x:Name="CancelButton"
+                        Content="Cancelar"
+                        Click="OnCancelClick"
+                        IsEnabled="False" />
+                <Button x:Name="OpenFolderButton"
+                        Content="Abrir carpeta"
+                        Click="OnOpenFolderClick" />
+                <Button x:Name="CompressButton"
+                        Content="Comprimir"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Click="OnCompressClick"
+                        IsEnabled="False" />
+            </StackPanel>
+        </Grid>
 
-        <StackPanel Grid.Row="4" Spacing="4">
-            <ProgressBar x:Name="OverallProgressBar"
-                         Minimum="0" Maximum="1"
-                         Value="0" />
-            <Grid>
-                <TextBlock x:Name="StatusText"
-                           Text="Listo"
-                           Style="{StaticResource CaptionTextBlockStyle}" />
-                <TextBlock x:Name="CountText"
-                           Text="0/0"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           HorizontalAlignment="Right" />
-            </Grid>
-        </StackPanel>
-
-        <InfoBar Grid.Row="5"
+        <InfoBar Grid.Row="4"
                  x:Name="ResultInfoBar"
                  IsOpen="False"
                  Severity="Success"
