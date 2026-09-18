@@ -6,8 +6,10 @@ Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guard
 
 ## Qué hace hoy
 
-- **JPEG** y **Office (DOCX/XLSX/PPTX)** se recomprimen con motores específicos.
-- El resto (PDF, carpetas, lotes, PNG, etc.) sale en un contenedor **`.ibk`**: tar + **Zstandard**, con **AES-256-GCM** si pones clave.
+- **JPEG** y **PNG** se recomprimen con motores de imagen.
+- **PDF** se reescribe con Flate máximo (PDFsharp); si no hay ahorro, se descarta.
+- **Office (DOCX/XLSX/PPTX)** se recomprime el paquete OOXML.
+- Carpetas y lotes salen en un contenedor **`.ibk`**: tar + **Zstandard**, con **AES-256-GCM** si pones clave.
 - ZIP sigue en el código como formato de compatibilidad; el producto usa IBK.
 - Validación SHA-256 del resultado y archivos temporales aislados.
 

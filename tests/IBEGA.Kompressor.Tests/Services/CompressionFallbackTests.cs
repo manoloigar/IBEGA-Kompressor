@@ -285,6 +285,34 @@ public class CompressionFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessAsync_RealServicesSelection_PngAndPdfKeepOriginalExtension()
+    {
+        var pngPath = CreateTestFile(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var pdfPath = CreateTestFile(".pdf", "%PDF-1.7 not-valid"u8.ToArray());
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new PngCompressionService(), new PdfCompressionService(), ibk },
+            ibk);
+
+        var pngJob = new CompressionJob { InputPaths = [pngPath], OutputPath = Path.Combine(_testDir, "out.png") };
+        var pdfJob = new CompressionJob { InputPaths = [pdfPath], OutputPath = Path.Combine(_testDir, "out.pdf") };
+
+        var pngResult = await orchestrator.ProcessAsync(pngJob);
+        var pdfResult = await orchestrator.ProcessAsync(pdfJob);
+
+        Assert.False(pngResult.Success);
+        Assert.EndsWith(".png", pngJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(pngJob.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+
+        Assert.False(pdfResult.Success);
+        Assert.EndsWith(".pdf", pdfJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(pdfJob.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ProcessAsync_RealServicesSelection_OfficeUsesServiceAndNotZipFallback()
     {
         // 1. Arrange

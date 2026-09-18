@@ -20,6 +20,8 @@ public static class ServiceRegistration
         services.AddSingleton<ISettingsService, Services.SettingsService>();
 
         services.AddSingleton<ICompressionService, Services.JpegCompressionService>();
+        services.AddSingleton<ICompressionService, Services.PngCompressionService>();
+        services.AddSingleton<ICompressionService, Services.PdfCompressionService>();
         services.AddSingleton<ICompressionService, Services.OfficeCompressionService>();
         services.AddSingleton<Services.IbkContainerCompressionService>();
         services.AddSingleton<ICompressionService>(sp => sp.GetRequiredService<Services.IbkContainerCompressionService>());
