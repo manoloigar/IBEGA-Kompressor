@@ -52,7 +52,7 @@ public sealed partial class MainPage : Page
     private void OnDragOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "Añadir a IBEGA Kompressor";
+        e.DragUIOverride.Caption = "Soltar para comprimir o extraer .ibk";
         e.DragUIOverride.IsCaptionVisible = true;
         e.Handled = true;
     }
@@ -77,7 +77,7 @@ public sealed partial class MainPage : Page
 
         if (files.Count > 0)
         {
-            _viewModel.AddFiles(files, outputDir);
+            await _viewModel.AddFilesAsync(files, outputDir);
         }
 
         foreach (var folder in folders)
@@ -103,7 +103,7 @@ public sealed partial class MainPage : Page
         var outputDir = await GetOutputDirectoryAsync(hwnd);
         if (outputDir == null) return;
 
-        _viewModel.AddFiles(files.Select(f => f.Path), outputDir);
+        await _viewModel.AddFilesAsync(files.Select(f => f.Path), outputDir);
         UpdateButtonStates();
     }
 

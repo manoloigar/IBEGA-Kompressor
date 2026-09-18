@@ -151,28 +151,43 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = $"Destino: {directory}";
     }
 
-    public void AddFiles(IEnumerable<string> filePaths, string outputDirectory)
+    public async Task AddFilesAsync(IEnumerable<string> filePaths, string outputDirectory)
     {
         var selectedFiles = filePaths.Where(File.Exists).ToArray();
         if (selectedFiles.Length == 0) return;
 
         SetOutputDirectoryIfEmpty(outputDirectory);
 
-        if (selectedFiles.Length > 1)
+        var archives = selectedFiles.Where(_archiveService.CanExtract).ToArray();
+        var toCompress = selectedFiles.Where(path => !_archiveService.CanExtract(path)).ToArray();
+
+        foreach (var archive in archives)
         {
-            var archiveName = GetArchiveName(selectedFiles);
+            await ExtractArchiveAsync(archive);
+        }
+
+        if (toCompress.Length == 0)
+        {
+            CompressAllCommand.NotifyCanExecuteChanged();
+            ClearCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        if (toCompress.Length > 1)
+        {
+            var archiveName = GetArchiveName(toCompress);
             var outputPath = GetAvailableOutputPath(
                 Path.Combine(outputDirectory, $"{archiveName}_compressed.ibk"));
 
             Jobs.Add(new CompressionJob
             {
-                InputPaths = selectedFiles,
+                InputPaths = toCompress,
                 OutputPath = outputPath
             });
         }
         else
         {
-            var filePath = selectedFiles[0];
+            var filePath = toCompress[0];
             var fileName = Path.GetFileNameWithoutExtension(filePath);
             var extension = Path.GetExtension(filePath);
             var outputPath = GetAvailableOutputPath(

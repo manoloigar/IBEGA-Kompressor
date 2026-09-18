@@ -71,7 +71,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
 
     private static void WriteUncompressedPdf(string path)
     {
-        var payload = string.Concat(Enumerable.Repeat("%" + new string('Q', 220) + "\n", 90));
+        var payload = "BT\n" + string.Concat(Enumerable.Repeat($"({new string('Q', 160)}) Tj\n", 400)) + "ET\n";
         var parts = new List<byte[]>();
         var offsets = new List<long>();
         long cursor = 0;

@@ -13,7 +13,7 @@ public sealed class PdfCompressionService : ICompressionService
 {
     public FileCategory SupportedCategory => FileCategory.Pdf;
 
-    public Task<CompressionResult> CompressAsync(
+    public async Task<CompressionResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
         string outputPath,
         CompressionOptions options,
@@ -25,21 +25,23 @@ public sealed class PdfCompressionService : ICompressionService
 
         if (inputPaths.Count != 1 || !CanProcess(inputPaths[0]))
         {
-            return Task.FromResult(CompressionResult.Failure(
-                "El compresor PDF requiere un único archivo .pdf."));
+            return CompressionResult.Failure(
+                "El compresor PDF requiere un único archivo .pdf.");
         }
 
         var inputPath = inputPaths[0];
         var inputInfo = new FileInfo(inputPath);
         PdfDocument? source = null;
         PdfDocument? document = null;
+        FileStream? inputStream = null;
 
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 0, 0, 0, 1));
 
-            source = PdfReader.Open(inputPath, PdfDocumentOpenMode.Import);
+            inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+            source = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
             document = new PdfDocument();
             ApplyCompressionOptions(document, options.Quality);
             document.Version = source.Version;
@@ -53,8 +55,8 @@ public sealed class PdfCompressionService : ICompressionService
             if (document.PageCount == 0)
             {
                 TryDelete(outputPath);
-                return Task.FromResult(CompressionResult.Failure(
-                    "El PDF no contiene páginas que se puedan recomprimir.", inputInfo.Length));
+                return CompressionResult.Failure(
+                    "El PDF no contiene páginas que se puedan recomprimir.", inputInfo.Length);
             }
 
             var directory = Path.GetDirectoryName(outputPath);
@@ -70,25 +72,25 @@ public sealed class PdfCompressionService : ICompressionService
             if (outputSize >= inputInfo.Length)
             {
                 TryDelete(outputPath);
-                return Task.FromResult(CompressionResult.Skipped(
+                return CompressionResult.Skipped(
                     "El PDF no se redujo; se descartó el resultado para no aumentar su tamaño.",
-                    inputInfo.Length));
+                    inputInfo.Length);
             }
 
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
-            return Task.FromResult(CompressionResult.Successful(
+            return CompressionResult.Successful(
                 outputPath,
                 inputInfo.Length,
                 outputSize,
                 string.Empty,
                 string.Empty,
-                TimeSpan.Zero));
+                TimeSpan.Zero);
         }
         catch (OperationCanceledException)
         {
             TryDelete(outputPath);
-            return Task.FromResult(CompressionResult.Failure(
-                "La compresión PDF fue cancelada por el usuario.", inputInfo.Length));
+            return CompressionResult.Failure(
+                "La compresión PDF fue cancelada por el usuario.", inputInfo.Length);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -96,12 +98,16 @@ public sealed class PdfCompressionService : ICompressionService
             var message = ex.GetType().Name.Contains("Reader", StringComparison.OrdinalIgnoreCase)
                 ? $"No se pudo abrir el PDF (posible cifrado o archivo dañado): {ex.Message}"
                 : $"Error durante la compresión PDF: {ex.Message}";
-            return Task.FromResult(CompressionResult.Failure(message, inputInfo.Length));
+            return CompressionResult.Failure(message, inputInfo.Length);
         }
         finally
         {
             document?.Close();
             source?.Close();
+            if (inputStream != null)
+            {
+                await inputStream.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
