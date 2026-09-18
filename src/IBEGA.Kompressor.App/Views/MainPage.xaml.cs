@@ -216,7 +216,7 @@ public sealed partial class MainPage : Page
         SelectFilesButton.IsEnabled = !_viewModel.IsProcessing;
         SelectFolderButton.IsEnabled = !_viewModel.IsProcessing;
         ProtectToggle.IsEnabled = !_viewModel.IsProcessing;
-        PowerRadioButtons.IsEnabled = !_viewModel.IsProcessing;
+        PowerComboBox.IsEnabled = !_viewModel.IsProcessing;
     }
 
     private static string FormatBytes(long bytes)

@@ -22,7 +22,7 @@ jobs:
       run: dotnet restore IBEGAKompressor.sln
 
     - name: Build
-      run: dotnet build IBEGAKompressor.sln --no-restore
+      run: dotnet build IBEGAKompressor.sln --no-restore -v:n
 
     - name: Test
       run: dotnet test IBEGAKompressor.sln --no-build --verbosity normal

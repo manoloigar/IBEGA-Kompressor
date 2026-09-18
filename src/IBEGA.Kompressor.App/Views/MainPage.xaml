@@ -9,7 +9,7 @@
     AllowDrop="True"
     DragOver="OnDragOver"
     Drop="OnDrop"
-    Background="{ThemeResource LayerFillColorDefaultBrush}">
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
 
     <Page.Resources>
         <converters:StringToVisibilityConverter x:Key="StringToVisibilityConverter" />
@@ -93,13 +93,13 @@
                     Padding="16">
                 <StackPanel Spacing="8">
                     <TextBlock Text="Potencia" FontWeight="SemiBold" />
-                    <RadioButtons x:Name="PowerRadioButtons"
-                                  SelectedIndex="{Binding PowerIndex, Mode=TwoWay}"
-                                  MaxColumns="1">
-                        <RadioButton Content="Rápida" />
-                        <RadioButton Content="Equilibrada" />
-                        <RadioButton Content="Máxima" />
-                    </RadioButtons>
+                    <ComboBox x:Name="PowerComboBox"
+                              SelectedIndex="{Binding PowerIndex, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Rápida" />
+                        <ComboBoxItem Content="Equilibrada" />
+                        <ComboBoxItem Content="Máxima" />
+                    </ComboBox>
                     <TextBlock Text="{Binding PowerDescription}"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                TextWrapping="Wrap"
