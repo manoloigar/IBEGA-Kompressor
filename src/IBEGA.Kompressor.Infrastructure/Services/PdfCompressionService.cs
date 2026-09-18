@@ -6,8 +6,8 @@ using IBEGA.Kompressor.Core.Services.Interfaces;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Recomprime un PDF localmente con PDFsharp (Flate máximo).
-/// No reescribe el original; si no hay ahorro, descarta el candidato.
+/// Recomprime un PDF localmente: primero Flate sobre streams sin filtro
+/// (PDF clásico) y luego un rebuild PDFsharp. Se queda con el más pequeño.
 /// </summary>
 public sealed class PdfCompressionService : ICompressionService
 {
@@ -38,26 +38,8 @@ public sealed class PdfCompressionService : ICompressionService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            await Task.CompletedTask.ConfigureAwait(false);
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 0, 0, 0, 1));
-
-            inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-            source = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
-            document = new PdfDocument();
-            ApplyCompressionOptions(document, options.Quality);
-            document.Version = source.Version;
-
-            foreach (var page in source.Pages)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                document.AddPage(page);
-            }
-
-            if (document.PageCount == 0)
-            {
-                TryDelete(outputPath);
-                return CompressionResult.Failure(
-                    "El PDF no contiene páginas que se puedan recomprimir.", inputInfo.Length);
-            }
 
             var directory = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(directory))
@@ -65,18 +47,66 @@ public sealed class PdfCompressionService : ICompressionService
                 Directory.CreateDirectory(directory);
             }
 
-            document.Save(outputPath);
+            var flateCandidate = outputPath + ".flate.pdf";
+            var rebuiltCandidate = outputPath + ".rebuild.pdf";
+            TryDelete(flateCandidate);
+            TryDelete(rebuiltCandidate);
+            string? bestPath = null;
+            var bestSize = long.MaxValue;
+
+            if (PdfUnfilteredStreamCompressor.TryWrite(inputPath, flateCandidate, cancellationToken))
+            {
+                ConsiderCandidate(flateCandidate, inputInfo.Length, ref bestPath, ref bestSize);
+            }
+
+            try
+            {
+                inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+                source = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
+                document = new PdfDocument();
+                ApplyCompressionOptions(document, options.Quality);
+                document.Version = source.Version;
+
+                foreach (var page in source.Pages)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    document.AddPage(page);
+                }
+
+                if (document.PageCount > 0)
+                {
+                    document.Save(rebuiltCandidate);
+                    ClosePdf(ref document, ref source, ref inputStream);
+                    ConsiderCandidate(rebuiltCandidate, inputInfo.Length, ref bestPath, ref bestSize);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && bestPath != null)
+            {
+                ClosePdf(ref document, ref source, ref inputStream);
+            }
+
+            ClosePdf(ref document, ref source, ref inputStream);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var outputSize = new FileInfo(outputPath).Length;
-            if (outputSize >= inputInfo.Length)
+            if (bestPath == null)
             {
                 TryDelete(outputPath);
+                TryDelete(flateCandidate);
+                TryDelete(rebuiltCandidate);
                 return CompressionResult.Skipped(
                     "El PDF no se redujo; se descartó el resultado para no aumentar su tamaño.",
                     inputInfo.Length);
             }
 
+            if (!string.Equals(bestPath, outputPath, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(bestPath, outputPath, overwrite: true);
+            }
+
+            TryDelete(flateCandidate);
+            TryDelete(rebuiltCandidate);
+
+            var outputSize = new FileInfo(outputPath).Length;
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
             return CompressionResult.Successful(
                 outputPath,
@@ -102,12 +132,7 @@ public sealed class PdfCompressionService : ICompressionService
         }
         finally
         {
-            document?.Close();
-            source?.Close();
-            if (inputStream != null)
-            {
-                await inputStream.DisposeAsync().ConfigureAwait(false);
-            }
+            ClosePdf(ref document, ref source, ref inputStream);
         }
     }
 
@@ -128,6 +153,33 @@ public sealed class PdfCompressionService : ICompressionService
         document.Options.UseFlateDecoderForJpegImages = quality <= 25
             ? PdfUseFlateDecoderForJpegImages.Always
             : PdfUseFlateDecoderForJpegImages.Automatic;
+    }
+
+    private static void ClosePdf(ref PdfDocument? document, ref PdfDocument? source, ref FileStream? inputStream)
+    {
+        document?.Close();
+        document = null;
+        source?.Close();
+        source = null;
+        inputStream?.Dispose();
+        inputStream = null;
+    }
+
+    private static void ConsiderCandidate(string candidatePath, long originalSize, ref string? bestPath, ref long bestSize)
+    {
+        if (!File.Exists(candidatePath))
+        {
+            return;
+        }
+
+        var size = new FileInfo(candidatePath).Length;
+        if (size <= 0 || size >= originalSize || size >= bestSize)
+        {
+            return;
+        }
+
+        bestPath = candidatePath;
+        bestSize = size;
     }
 
     private static void TryDelete(string path)

@@ -48,7 +48,9 @@ public sealed class PdfCompressionServiceTests : IDisposable
             CompressionOptions.FromPower(CompressionPower.Maximum));
 
         Assert.True(result.Success, result.ErrorMessage);
-        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        Assert.True(
+            result.CompressedSizeBytes * 2 < result.OriginalSizeBytes,
+            $"Se esperaba una reducción clara, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
         var header = new byte[4];
         await using var stream = File.OpenRead(output);
         _ = await stream.ReadAsync(header);
