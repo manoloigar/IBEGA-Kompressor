@@ -26,6 +26,27 @@ public sealed partial class MainPage : Page
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         FileListView.ItemsSource = _viewModel.Jobs;
+        PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
+        ProtectCheckBox.IsChecked = _viewModel.ProtectWithPassword;
+        DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+    }
+
+    private void OnPowerSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PowerComboBox.SelectedIndex >= 0)
+        {
+            _viewModel.PowerIndex = PowerComboBox.SelectedIndex;
+        }
+    }
+
+    private void OnProtectChecked(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ProtectWithPassword = true;
+    }
+
+    private void OnProtectUnchecked(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ProtectWithPassword = false;
     }
 
     private void OnDragOver(object sender, DragEventArgs e)
@@ -204,6 +225,9 @@ public sealed partial class MainPage : Page
                 case nameof(MainViewModel.IsProcessing):
                     UpdateButtonStates();
                     break;
+                case nameof(MainViewModel.OutputDirectoryDisplay):
+                    DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+                    break;
             }
         });
     }
@@ -215,7 +239,7 @@ public sealed partial class MainPage : Page
         ClearButton.IsEnabled = !_viewModel.IsProcessing && _viewModel.Jobs.Count > 0;
         SelectFilesButton.IsEnabled = !_viewModel.IsProcessing;
         SelectFolderButton.IsEnabled = !_viewModel.IsProcessing;
-        ProtectToggle.IsEnabled = !_viewModel.IsProcessing;
+        ProtectCheckBox.IsEnabled = !_viewModel.IsProcessing;
         PowerComboBox.IsEnabled = !_viewModel.IsProcessing;
     }
 
