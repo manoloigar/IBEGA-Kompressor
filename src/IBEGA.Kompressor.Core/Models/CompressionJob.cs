@@ -46,9 +46,9 @@ public sealed class CompressionJob : INotifyPropertyChanged
             var firstDir = Path.GetDirectoryName(InputPaths[0]);
             if (!string.IsNullOrEmpty(firstDir) && InputPaths.All(p => Path.GetDirectoryName(p) == firstDir))
             {
-                return Path.GetFileName(firstDir) + ".zip";
+                return Path.GetFileName(firstDir) + ".ibk";
             }
-            return "Archive.zip";
+            return "Archive.ibk";
         }
     }
 

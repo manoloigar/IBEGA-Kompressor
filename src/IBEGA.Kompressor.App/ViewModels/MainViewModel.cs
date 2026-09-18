@@ -7,24 +7,16 @@ using IBEGA.Kompressor.Core.Services.Interfaces;
 namespace IBEGA.Kompressor.App.ViewModels;
 
 /// <summary>
-/// ViewModel principal de la aplicación.
-/// Gestiona la lista de archivos, la ejecución del pipeline y el progreso.
+/// ViewModel principal: cola, potencia, cifrado opcional y ejecución del pipeline.
 /// </summary>
 public partial class MainViewModel : ObservableObject
 {
     private readonly ICompressionOrchestrator _orchestrator;
-    private readonly IFileCategorizationService _categorizationService;
     private readonly ISettingsService _settingsService;
     private CancellationTokenSource? _cts;
 
-    /// <summary>
-    /// Lista de trabajos de compresión actuales.
-    /// </summary>
     public ObservableCollection<CompressionJob> Jobs { get; } = [];
 
-    /// <summary>
-    /// Resultados de compresión completados.
-    /// </summary>
     public ObservableCollection<CompressionResult> Results { get; } = [];
 
     private bool _isProcessing;
@@ -47,7 +39,7 @@ public partial class MainViewModel : ObservableObject
         set => SetProperty(ref _overallProgress, value);
     }
 
-    private string _statusMessage = string.Empty;
+    private string _statusMessage = "Suelta archivos o elige una carpeta para empezar.";
     public string StatusMessage
     {
         get => _statusMessage;
@@ -68,30 +60,106 @@ public partial class MainViewModel : ObservableObject
         set => SetProperty(ref _totalCount, value);
     }
 
+    private string _outputDirectory = string.Empty;
+    public string OutputDirectory
+    {
+        get => _outputDirectory;
+        set
+        {
+            if (SetProperty(ref _outputDirectory, value))
+            {
+                OnPropertyChanged(nameof(OutputDirectoryDisplay));
+            }
+        }
+    }
+
+    public string OutputDirectoryDisplay =>
+        string.IsNullOrWhiteSpace(OutputDirectory) ? "Elige una carpeta de destino" : OutputDirectory;
+
+    private int _powerIndex = (int)CompressionPower.Balanced;
+    public int PowerIndex
+    {
+        get => _powerIndex;
+        set
+        {
+            if (SetProperty(ref _powerIndex, value))
+            {
+                _settingsService.DefaultQuality = CompressionOptions.QualityFromPower(CurrentPower);
+                _ = _settingsService.SaveAsync();
+                OnPropertyChanged(nameof(PowerDescription));
+            }
+        }
+    }
+
+    public CompressionPower CurrentPower => PowerIndex switch
+    {
+        0 => CompressionPower.Fast,
+        2 => CompressionPower.Maximum,
+        _ => CompressionPower.Balanced
+    };
+
+    public string PowerDescription => CurrentPower switch
+    {
+        CompressionPower.Fast => "Más rápido, menos reducción.",
+        CompressionPower.Maximum => "Máxima reducción. Tarda más.",
+        _ => "Equilibrio entre tamaño y velocidad."
+    };
+
+    private bool _protectWithPassword;
+    public bool ProtectWithPassword
+    {
+        get => _protectWithPassword;
+        set
+        {
+            if (SetProperty(ref _protectWithPassword, value))
+            {
+                OnPropertyChanged(nameof(ProtectionHint));
+            }
+        }
+    }
+
+    private string _password = string.Empty;
+    public string Password
+    {
+        get => _password;
+        set => SetProperty(ref _password, value);
+    }
+
+    public string ProtectionHint =>
+        ProtectWithPassword
+            ? "El .ibk se cifra con AES-256. Sin la clave no se abre."
+            : "Sin clave: comprimido en local, no cifrado.";
+
     public MainViewModel(
         ICompressionOrchestrator orchestrator,
-        IFileCategorizationService categorizationService,
         ISettingsService settingsService)
     {
         _orchestrator = orchestrator;
-        _categorizationService = categorizationService;
         _settingsService = settingsService;
+        _outputDirectory = settingsService.OutputDirectory ?? string.Empty;
+        _powerIndex = (int)CompressionOptions.PowerFromQuality(settingsService.DefaultQuality);
     }
 
-    /// <summary>
-    /// Agrega archivos a la cola de compresión.
-    /// Se llama desde la View después de un file picker.
-    /// </summary>
+    public void SetOutputDirectory(string directory)
+    {
+        OutputDirectory = directory;
+        _settingsService.OutputDirectory = directory;
+        _ = _settingsService.SaveAsync();
+        StatusMessage = $"Destino: {directory}";
+    }
+
     public void AddFiles(IEnumerable<string> filePaths, string outputDirectory)
     {
         var selectedFiles = filePaths.Where(File.Exists).ToArray();
         if (selectedFiles.Length == 0) return;
 
+        SetOutputDirectoryIfEmpty(outputDirectory);
+
         if (selectedFiles.Length > 1)
         {
             var archiveName = GetArchiveName(selectedFiles);
             var outputPath = GetAvailableOutputPath(
-                Path.Combine(outputDirectory, $"{archiveName}_compressed.zip"));
+                Path.Combine(outputDirectory, $"{archiveName}_compressed.ibk"));
 
             Jobs.Add(new CompressionJob
             {
@@ -102,35 +170,34 @@ public partial class MainViewModel : ObservableObject
         else
         {
             var filePath = selectedFiles[0];
-
             var fileName = Path.GetFileNameWithoutExtension(filePath);
             var extension = Path.GetExtension(filePath);
             var outputPath = GetAvailableOutputPath(
                 Path.Combine(outputDirectory, $"{fileName}_compressed{extension}"));
 
-            var job = new CompressionJob
+            Jobs.Add(new CompressionJob
             {
                 InputPaths = [filePath],
                 OutputPath = outputPath
-            };
-
-            Jobs.Add(job);
+            });
         }
 
         TotalCount = Jobs.Count;
+        StatusMessage = $"{Jobs.Count} trabajo(s) en cola.";
+        CompressAllCommand.NotifyCanExecuteChanged();
+        ClearCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>
-    /// Agrega una carpeta completa como un solo trabajo ZIP recursivo.
-    /// </summary>
     public void AddFolder(string folderPath, string outputDirectory)
     {
         if (!Directory.Exists(folderPath)) return;
 
+        SetOutputDirectoryIfEmpty(outputDirectory);
+
         var normalizedPath = Path.TrimEndingDirectorySeparator(folderPath);
         var folderName = Path.GetFileName(normalizedPath);
         var outputPath = GetAvailableOutputPath(
-            Path.Combine(outputDirectory, $"{folderName}_compressed.zip"));
+            Path.Combine(outputDirectory, $"{folderName}_compressed.ibk"));
 
         Jobs.Add(new CompressionJob
         {
@@ -139,6 +206,17 @@ public partial class MainViewModel : ObservableObject
         });
 
         TotalCount = Jobs.Count;
+        StatusMessage = $"{Jobs.Count} trabajo(s) en cola.";
+        CompressAllCommand.NotifyCanExecuteChanged();
+        ClearCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SetOutputDirectoryIfEmpty(string outputDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(OutputDirectory) && !string.IsNullOrWhiteSpace(outputDirectory))
+        {
+            OutputDirectory = outputDirectory;
+        }
     }
 
     private static string GetArchiveName(IReadOnlyList<string> filePaths)
@@ -174,18 +252,25 @@ public partial class MainViewModel : ObservableObject
         return candidate;
     }
 
-    /// <summary>
-    /// Ejecuta la compresión de todos los archivos en la cola.
-    /// </summary>
     [RelayCommand(CanExecute = nameof(CanCompress))]
     private async Task CompressAllAsync()
     {
         if (Jobs.Count == 0) return;
 
+        if (ProtectWithPassword && string.IsNullOrWhiteSpace(Password))
+        {
+            StatusMessage = "Activa el candado solo si escribes una contraseña.";
+            return;
+        }
+
         IsProcessing = true;
         CompletedCount = 0;
         TotalCount = Jobs.Count;
         _cts = new CancellationTokenSource();
+
+        var options = CompressionOptions.FromQuality(
+            _settingsService.DefaultQuality,
+            ProtectWithPassword ? Password : null);
 
         try
         {
@@ -205,7 +290,7 @@ public partial class MainViewModel : ObservableObject
 
                 var result = await _orchestrator.ProcessAsync(
                     job,
-                    CompressionOptions.Default,
+                    options,
                     _cts.Token,
                     progress);
 
@@ -215,7 +300,7 @@ public partial class MainViewModel : ObservableObject
 
             StatusMessage = _cts.Token.IsCancellationRequested
                 ? "Operación cancelada."
-                : $"Completado: {CompletedCount}/{TotalCount} archivos procesados.";
+                : BuildCompletionSummary();
         }
         catch (Exception ex)
         {
@@ -230,11 +315,40 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private string BuildCompletionSummary()
+    {
+        var success = Results.Count(r => r.Success);
+        var skipped = Results.Count(r => r.WasSkipped);
+        var original = Results.Where(r => r.Success).Sum(r => r.OriginalSizeBytes);
+        var compressed = Results.Where(r => r.Success).Sum(r => r.CompressedSizeBytes);
+        if (success == 0)
+        {
+            return $"Sin archivos reducidos. Omitidos: {skipped}.";
+        }
+
+        var saved = original - compressed;
+        var percent = original > 0 ? (double)saved / original * 100 : 0;
+        return $"Listo: {success} archivo(s). Ahorro {percent:0.#}% ({FormatBytes(saved)}).";
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        var abs = Math.Abs(bytes);
+        string[] suffixes = ["B", "KB", "MB", "GB"];
+        var order = 0;
+        double size = abs;
+        while (size >= 1024 && order < suffixes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+
+        var sign = bytes < 0 ? "-" : "";
+        return $"{sign}{size:0.##} {suffixes[order]}";
+    }
+
     private bool CanCompress() => Jobs.Count > 0 && !IsProcessing;
 
-    /// <summary>
-    /// Cancela la operación de compresión en curso.
-    /// </summary>
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
@@ -244,9 +358,6 @@ public partial class MainViewModel : ObservableObject
 
     private bool CanCancel() => IsProcessing;
 
-    /// <summary>
-    /// Limpia la lista de trabajos y resultados.
-    /// </summary>
     [RelayCommand(CanExecute = nameof(CanClear))]
     private void Clear()
     {
@@ -255,7 +366,9 @@ public partial class MainViewModel : ObservableObject
         CompletedCount = 0;
         TotalCount = 0;
         OverallProgress = 0;
-        StatusMessage = string.Empty;
+        StatusMessage = "Suelta archivos o elige una carpeta para empezar.";
+        CompressAllCommand.NotifyCanExecuteChanged();
+        ClearCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanClear() => !IsProcessing && Jobs.Count > 0;

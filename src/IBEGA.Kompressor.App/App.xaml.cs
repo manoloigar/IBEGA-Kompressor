@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Infrastructure;
+using System.IO;
 
 namespace IBEGA.Kompressor.App;
 
@@ -26,9 +27,7 @@ public partial class App : Application
             {
                 // Registrar todos los servicios de IBEGA Kompressor
                 services.AddIBEGAKompressor();
-
-                // Registrar las vistas y ViewModels locales
-                services.AddTransient<ViewModels.MainViewModel>();
+                services.AddTransient<MainViewModel>();
                 services.AddTransient<Views.MainPage>();
             })
             .Build();
@@ -36,24 +35,33 @@ public partial class App : Application
         Services = _host.Services;
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
         {
-            MainWindow = new MainWindow();
-            MainWindow.Activate();
-
-            // Inicializar servicios en background
             var settingsService = Services.GetRequiredService<ISettingsService>();
-            _ = settingsService.LoadAsync();
+            await settingsService.LoadAsync();
 
-            // Limpiar temporales huérfanos de sesiones anteriores
             var tempManager = Services.GetRequiredService<ITempFileManager>();
             tempManager.CleanupOrphans();
+
+            MainWindow = new MainWindow();
+            MainWindow.Activate();
         }
         catch (Exception ex)
         {
-            System.IO.File.WriteAllText(@"C:\Users\manol\IBEGA-Development\IBEGA Kompressor\startup_crash.log", ex.ToString());
+            try
+            {
+                var logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "IBEGA-Kompressor");
+                Directory.CreateDirectory(logDir);
+                File.WriteAllText(Path.Combine(logDir, "startup_crash.log"), ex.ToString());
+            }
+            catch
+            {
+                // Last-resort: do not rethrow from the crash logger.
+            }
         }
     }
 

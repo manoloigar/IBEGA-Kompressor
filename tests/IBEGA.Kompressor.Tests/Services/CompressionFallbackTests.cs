@@ -49,6 +49,40 @@ public class CompressionFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessAsync_IbkFallback_WritesIbkAndKeepsOriginalBytes()
+    {
+        var pdfContent = "%PDF-1.7\ncontenido de prueba repetido "u8.ToArray()
+            .Concat(Enumerable.Repeat((byte)65, 2048)).ToArray();
+        var pdfPath = CreateTestFile(".pdf", pdfContent);
+        var originalHash = GetFileHash(pdfPath);
+
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [pdfPath],
+            OutputPath = Path.Combine(_testDir, "documento.pdf")
+        };
+
+        var result = await orchestrator.ProcessAsync(job, CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.EndsWith(".ibk", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalHash, GetFileHash(pdfPath));
+
+        var extractDir = Path.Combine(_testDir, "ibk_extracted");
+        await ibk.ExtractAsync(job.OutputPath, extractDir, CompressionOptions.Default);
+        var extracted = Directory.GetFiles(extractDir, "*", SearchOption.AllDirectories).Single();
+        Assert.Equal(originalHash, GetFileHash(extracted));
+    }
+
+    [Fact]
     public async Task ProcessAsync_FallbackToZip_GeneratesZipAndKeepsOriginalData()
     {
         // 1. Arrange

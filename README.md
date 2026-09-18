@@ -1,33 +1,29 @@
 # IBEGA Kompressor
 
-**Aplicación Windows independiente para compresión local de archivos.**
+Aplicación Windows **100% local** para comprimir archivos: sin cuentas, sin nube, sin telemetría.
 
-Rápida, intuitiva y confiable. Sin cuentas, sin nube, sin telemetría.
+Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guardar aparte**. Los originales nunca se modifican.
 
-## Stack Tecnológico
+## Qué hace hoy
 
-- .NET 10 (LTS)
-- WinUI 3 / Windows App SDK
-- MVVM con CommunityToolkit.Mvvm
-- xUnit para pruebas
+- **JPEG** y **Office (DOCX/XLSX/PPTX)** se recomprimen con motores específicos.
+- El resto (PDF, carpetas, lotes, PNG, etc.) sale en un contenedor **`.ibk`**: tar + **Zstandard**, con **AES-256-GCM** si pones clave.
+- ZIP sigue en el código como formato de compatibilidad; el producto usa IBK.
+- Validación SHA-256 del resultado y archivos temporales aislados.
+
+## Stack
+
+- .NET 10 + WinUI 3 / Windows App SDK
+- MVVM (CommunityToolkit.Mvvm)
+- ZstdSharp + `System.Formats.Tar` + AES-GCM
+- xUnit
 
 ## Principios
 
-- 🔒 **Procesamiento 100% local** — tus archivos nunca salen de tu computadora
-- 🛡️ **Nunca sobrescribe originales** — los archivos comprimidos se guardan por separado
-- ✅ **Validación de cada operación** — hash SHA-256 y verificación de integridad
-- 🧩 **Arquitectura modular** — soporte para PDF, imágenes, ZIP y Office
-
-## Estructura
-
-```
-src/
-  IBEGA.Kompressor.App/          # WinUI 3 UI
-  IBEGA.Kompressor.Core/         # Lógica de negocio
-  IBEGA.Kompressor.Infrastructure/ # Servicios de plataforma
-tests/
-  IBEGA.Kompressor.Tests/        # Pruebas unitarias (xUnit)
-```
+- Procesamiento local: los archivos no salen de la máquina
+- Nunca sobrescribe originales
+- Cifrado opcional en el mismo botón de comprimir (la clave no se guarda)
+- UI de un solo paso: destino, potencia (Rápida / Equilibrada / Máxima) y candado
 
 ## Desarrollo
 

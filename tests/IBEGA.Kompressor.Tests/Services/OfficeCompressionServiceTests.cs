@@ -77,6 +77,12 @@ public class OfficeCompressionServiceTests : IDisposable
         return path;
     }
 
+    [Fact]
+    public void SupportedCategory_IsOffice()
+    {
+        Assert.Equal(FileCategory.Office, _service.SupportedCategory);
+    }
+
     [Theory]
     [InlineData(".docx")]
     [InlineData(".xlsx")]
@@ -108,7 +114,7 @@ public class OfficeCompressionServiceTests : IDisposable
 
         // 3. Assert - Resultado exitoso y tamaño menor
         Assert.True(result.Success, "La compresión debió ser exitosa.");
-        Assert.True(result.CompressedSize < result.OriginalSize, "El tamaño no se redujo.");
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes, "El tamaño no se redujo.");
         Assert.True(File.Exists(outputPath), "El archivo de salida debe existir.");
 
         // Verificar que el contenido interno se preservó (ambas entradas originales existen)

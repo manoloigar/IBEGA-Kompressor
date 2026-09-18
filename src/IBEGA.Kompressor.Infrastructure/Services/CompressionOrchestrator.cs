@@ -92,11 +92,11 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // PASO 2: Crear archivo temporal
             // ═══════════════════════════════════════════
             var service = SelectCompressionService(job.Category, firstPath);
-            var extension = service is ZipCompressionService
-                ? ".zip"
+            var extension = service is IArchiveContainerService archiveService
+                ? archiveService.ArchiveExtension
                 : job.InputPaths.Count == 1 && File.Exists(firstPath)
                     ? Path.GetExtension(firstPath)
-                    : ".zip";
+                    : ".ibk";
             tempFilePath = _tempFileManager.CreateTempFile(extension);
 
             progress?.Report(0.15);
@@ -107,11 +107,11 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             job.Status = CompressionJobStatus.Compressing;
 
             service = SelectCompressionService(job.Category, firstPath);
-            
-            // Si vamos a comprimir a ZIP, asegurarnos de que el archivo final tenga extensión .zip
-            if (service is ZipCompressionService && !job.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+
+            if (service is IArchiveContainerService container
+                && !job.OutputPath.EndsWith(container.ArchiveExtension, StringComparison.OrdinalIgnoreCase))
             {
-                job.OutputPath = Path.ChangeExtension(job.OutputPath, ".zip");
+                job.OutputPath = Path.ChangeExtension(job.OutputPath, container.ArchiveExtension);
             }
             job.OutputPath = GetAvailableOutputPath(job.OutputPath);
             var compressionProgress = new Progress<CompressionProgress>(p =>

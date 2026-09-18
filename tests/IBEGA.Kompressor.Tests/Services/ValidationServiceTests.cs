@@ -110,9 +110,9 @@ public sealed class ValidationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ValidateHeadersAsync_ReturnsTrueForZipHeaders()
+    public async Task ValidateHeadersAsync_ReturnsTrueForIbkHeaders()
     {
-        var file = CreateTestFileWithBytes("test.zip", [0x50, 0x4B, 0x03, 0x04]);
+        var file = CreateTestFileWithBytes("test.ibk", [0x49, 0x42, 0x4B, 0x31, 0x01]);
         Assert.True(await _sut.ValidateHeadersAsync(file, FileCategory.Archive));
     }
 

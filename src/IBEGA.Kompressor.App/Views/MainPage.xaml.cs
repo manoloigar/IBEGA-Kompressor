@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Core.Services.Interfaces;
@@ -7,8 +9,7 @@ using IBEGA.Kompressor.Core.Services.Interfaces;
 namespace IBEGA.Kompressor.App.Views;
 
 /// <summary>
-/// Main page - file selection and compression execution.
-/// Code-behind is minimal: delegates all logic to MainViewModel.
+/// Pantalla única: soltar archivos, potencia, cifrado y cola.
 /// </summary>
 public sealed partial class MainPage : Page
 {
@@ -21,26 +22,61 @@ public sealed partial class MainPage : Page
 
         _viewModel = App.GetService<MainViewModel>();
         _settingsService = App.GetService<ISettingsService>();
+        DataContext = _viewModel;
 
-        // Bind ViewModel events to UI updates
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         FileListView.ItemsSource = _viewModel.Jobs;
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Añadir a IBEGA Kompressor";
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        var items = await e.DataView.GetStorageItemsAsync();
+        if (items.Count == 0) return;
+
+        var hwnd = GetWindowHandle();
+        var outputDir = await GetOutputDirectoryAsync(hwnd);
+        if (outputDir == null) return;
+
+        var files = items.OfType<StorageFile>().Select(f => f.Path).ToList();
+        var folders = items.OfType<StorageFolder>().Select(f => f.Path).ToList();
+
+        if (files.Count > 0)
+        {
+            _viewModel.AddFiles(files, outputDir);
+        }
+
+        foreach (var folder in folders)
+        {
+            _viewModel.AddFolder(folder, outputDir);
+        }
+
+        UpdateButtonStates();
     }
 
     private async void OnSelectFilesClick(object sender, RoutedEventArgs e)
     {
         var picker = new FileOpenPicker();
-
-        // WinUI 3 requiere inicializar el picker con el HWND de la ventana
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow 
-            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
+        var hwnd = GetWindowHandle();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
 
         picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
         picker.FileTypeFilter.Add("*");
 
         var files = await picker.PickMultipleFilesAsync();
-
         if (files == null || files.Count == 0) return;
 
         var outputDir = await GetOutputDirectoryAsync(hwnd);
@@ -52,8 +88,7 @@ public sealed partial class MainPage : Page
 
     private async void OnSelectFolderClick(object sender, RoutedEventArgs e)
     {
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow
-            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
+        var hwnd = GetWindowHandle();
         var picker = new FolderPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
@@ -71,9 +106,7 @@ public sealed partial class MainPage : Page
 
     private async void OnSelectOutputClick(object sender, RoutedEventArgs e)
     {
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow
-            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
-
+        var hwnd = GetWindowHandle();
         var folderPicker = new FolderPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
         folderPicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
@@ -82,9 +115,7 @@ public sealed partial class MainPage : Page
         var folder = await folderPicker.PickSingleFolderAsync();
         if (folder == null) return;
 
-        _settingsService.OutputDirectory = folder.Path;
-        await _settingsService.SaveAsync();
-        _viewModel.StatusMessage = $"Destino configurado: {folder.Path}";
+        _viewModel.SetOutputDirectory(folder.Path);
     }
 
     private async Task<string?> GetOutputDirectoryAsync(nint hwnd)
@@ -100,9 +131,19 @@ public sealed partial class MainPage : Page
         var folder = await folderPicker.PickSingleFolderAsync();
         if (folder == null) return null;
 
-        _settingsService.OutputDirectory = folder.Path;
-        await _settingsService.SaveAsync();
+        _viewModel.SetOutputDirectory(folder.Path);
         return folder.Path;
+    }
+
+    private static nint GetWindowHandle()
+    {
+        return WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow
+            ?? throw new InvalidOperationException("No se pudo obtener la ventana principal."));
+    }
+
+    private void OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        _viewModel.Password = ProtectPasswordBox.Password;
     }
 
     private async void OnCompressClick(object sender, RoutedEventArgs e)
@@ -111,7 +152,6 @@ public sealed partial class MainPage : Page
         await _viewModel.CompressAllCommand.ExecuteAsync(null);
         UpdateButtonStates();
 
-        // Mostrar resultado
         var successCount = _viewModel.Results.Count(r => r.Success);
         var skippedCount = _viewModel.Results.Count(r => r.WasSkipped);
         var failedCount = _viewModel.Results.Count - successCount - skippedCount;
@@ -129,7 +169,7 @@ public sealed partial class MainPage : Page
         var percentage = totalOriginal > 0 ? ((double)Math.Abs(difference) / totalOriginal) * 100 : 0;
         var resultText = difference >= 0 ? "Ahorro" : "Incremento";
 
-        ResultInfoBar.Message = $"Tamaño Original: {FormatBytes(totalOriginal)} | Tamaño Final: {FormatBytes(totalCompressed)} | {resultText}: {percentage:0.##}%";
+        ResultInfoBar.Message = $"Original: {FormatBytes(totalOriginal)} → Final: {FormatBytes(totalCompressed)} · {resultText}: {percentage:0.##}%";
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
@@ -141,6 +181,7 @@ public sealed partial class MainPage : Page
     {
         _viewModel.ClearCommand.Execute(null);
         ResultInfoBar.IsOpen = false;
+        ProtectPasswordBox.Password = string.Empty;
         UpdateButtonStates();
     }
 
@@ -172,6 +213,10 @@ public sealed partial class MainPage : Page
         CompressButton.IsEnabled = _viewModel.Jobs.Count > 0 && !_viewModel.IsProcessing;
         CancelButton.IsEnabled = _viewModel.IsProcessing;
         ClearButton.IsEnabled = !_viewModel.IsProcessing && _viewModel.Jobs.Count > 0;
+        SelectFilesButton.IsEnabled = !_viewModel.IsProcessing;
+        SelectFolderButton.IsEnabled = !_viewModel.IsProcessing;
+        ProtectToggle.IsEnabled = !_viewModel.IsProcessing;
+        PowerRadioButtons.IsEnabled = !_viewModel.IsProcessing;
     }
 
     private static string FormatBytes(long bytes)

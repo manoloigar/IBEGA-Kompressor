@@ -17,7 +17,7 @@ public sealed class SettingsService : ISettingsService
     public string Language { get; set; } = "es";
 
     /// <inheritdoc />
-    public int DefaultQuality { get; set; } = 80;
+    public int DefaultQuality { get; set; } = 55;
 
     public SettingsService()
     {
@@ -73,7 +73,7 @@ public sealed class SettingsService : ISettingsService
             {
                 OutputDirectory = data.OutputDirectory;
                 Language = data.Language ?? "es";
-                DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 80;
+                DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 55;
             }
         }
         catch

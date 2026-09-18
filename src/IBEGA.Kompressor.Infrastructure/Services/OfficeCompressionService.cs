@@ -17,7 +17,7 @@ public sealed class OfficeCompressionService : ICompressionService
         ".pptx"
     };
 
-    public FileCategory SupportedCategory => FileCategory.Document;
+    public FileCategory SupportedCategory => FileCategory.Office;
 
     public async Task<CompressionResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
