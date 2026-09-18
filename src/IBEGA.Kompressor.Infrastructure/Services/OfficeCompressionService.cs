@@ -42,60 +42,26 @@ public sealed class OfficeCompressionService : ICompressionService
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 0, 0, 0, 1));
 
-            bool hasContentTypes = false;
-            bool hasMainDocument = false;
-
-            // Recomprimir el archivo en un nuevo ZIP
-            using (var originalStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var originalArchive = new ZipArchive(originalStream, ZipArchiveMode.Read))
-            using (var newStream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
-            using (var newArchive = new ZipArchive(newStream, ZipArchiveMode.Create))
+            var inspection = InspectPackage(inputPath);
+            if (inspection.RejectedReason != null)
             {
-                foreach (var entry in originalArchive.Entries)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    var entryName = entry.FullName;
-
-                    // Detectar macros, firmas o cifrado
-                    if (entryName.Contains("vbaProject.bin", StringComparison.OrdinalIgnoreCase) ||
-                        entryName.Contains("_xmlsignatures", StringComparison.OrdinalIgnoreCase) ||
-                        entryName.Contains("EncryptionInfo", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return CompressionResult.Failure(
-                            "No se soportan archivos de Office con macros, cifrados o firmados.", inputInfo.Length);
-                    }
-
-                    // Validación de paquete OOXML
-                    if (entryName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase))
-                        hasContentTypes = true;
-
-                    if (entryName.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase) ||
-                        entryName.Equals("xl/workbook.xml", StringComparison.OrdinalIgnoreCase) ||
-                        entryName.Equals("ppt/presentation.xml", StringComparison.OrdinalIgnoreCase))
-                        hasMainDocument = true;
-
-                    var newEntry = newArchive.CreateEntry(entryName, CompressionLevel.SmallestSize);
-                    using var originalEntryStream = entry.Open();
-                    using var newEntryStream = newEntry.Open();
-                    await originalEntryStream.CopyToAsync(newEntryStream, cancellationToken);
-                }
+                TryDelete(outputPath);
+                return CompressionResult.Failure(inspection.RejectedReason, inputInfo.Length);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!hasContentTypes || !hasMainDocument)
+            if (!inspection.HasContentTypes || !inspection.HasMainDocument)
             {
-                File.Delete(outputPath);
+                TryDelete(outputPath);
                 return CompressionResult.Failure("El archivo no es un paquete válido de Office OOXML.", inputInfo.Length);
             }
 
-            var outputInfo = new FileInfo(outputPath);
+            await WriteRecompressedAsync(inputPath, outputPath, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // Validar tamaño resultante
+            var outputInfo = new FileInfo(outputPath);
             if (outputInfo.Length >= inputInfo.Length)
             {
-                File.Delete(outputPath);
+                TryDelete(outputPath);
                 return CompressionResult.Skipped(
                     "El documento no se redujo; se descartó el resultado para no aumentar su tamaño.",
                     inputInfo.Length);
@@ -112,18 +78,17 @@ public sealed class OfficeCompressionService : ICompressionService
         }
         catch (InvalidDataException)
         {
-            // Ocurre si el archivo original no es un ZIP válido (ej: archivo cifrado OLE)
-            if (File.Exists(outputPath)) File.Delete(outputPath);
+            TryDelete(outputPath);
             return CompressionResult.Failure("El archivo no es un paquete ZIP válido (posible cifrado legacy).", inputInfo.Length);
         }
         catch (OperationCanceledException)
         {
-            if (File.Exists(outputPath)) File.Delete(outputPath);
+            TryDelete(outputPath);
             return CompressionResult.Failure("La compresión de Office fue cancelada por el usuario.", inputInfo.Length);
         }
         catch (Exception ex)
         {
-            if (File.Exists(outputPath)) File.Delete(outputPath);
+            TryDelete(outputPath);
             return CompressionResult.Failure($"Error durante la compresión de Office: {ex.Message}", inputInfo.Length);
         }
     }
@@ -132,5 +97,89 @@ public sealed class OfficeCompressionService : ICompressionService
     {
         var extension = Path.GetExtension(filePath);
         return SupportedExtensions.Contains(extension);
+    }
+
+    private static PackageInspection InspectPackage(string inputPath)
+    {
+        using var originalStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var originalArchive = new ZipArchive(originalStream, ZipArchiveMode.Read);
+
+        var inspection = new PackageInspection();
+        foreach (var entry in originalArchive.Entries)
+        {
+            var entryName = entry.FullName.Replace('\\', '/');
+            if (IsUnsupportedOfficeEntry(entryName))
+            {
+                inspection.RejectedReason =
+                    "No se soportan archivos de Office con macros, cifrados o firmados.";
+                return inspection;
+            }
+
+            if (entryName.Equals("[Content_Types].xml", StringComparison.OrdinalIgnoreCase))
+            {
+                inspection.HasContentTypes = true;
+            }
+
+            if (entryName.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase) ||
+                entryName.Equals("xl/workbook.xml", StringComparison.OrdinalIgnoreCase) ||
+                entryName.Equals("ppt/presentation.xml", StringComparison.OrdinalIgnoreCase))
+            {
+                inspection.HasMainDocument = true;
+            }
+        }
+
+        return inspection;
+    }
+
+    private static async Task WriteRecompressedAsync(
+        string inputPath,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        using var originalStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var originalArchive = new ZipArchive(originalStream, ZipArchiveMode.Read);
+        await using var newStream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        using var newArchive = new ZipArchive(newStream, ZipArchiveMode.Create, leaveOpen: true);
+
+        foreach (var entry in originalArchive.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var newEntry = newArchive.CreateEntry(entry.FullName, CompressionLevel.SmallestSize);
+            await using var originalEntryStream = entry.Open();
+            await using var newEntryStream = newEntry.Open();
+            await originalEntryStream.CopyToAsync(newEntryStream, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsUnsupportedOfficeEntry(string entryName)
+    {
+        var fileName = Path.GetFileName(entryName.Replace('\\', '/'));
+        return entryName.Contains("vbaProject.bin", StringComparison.OrdinalIgnoreCase) ||
+               entryName.Contains("_xmlsignatures", StringComparison.OrdinalIgnoreCase) ||
+               entryName.Contains("EncryptionInfo", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("vbaProject.bin", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("EncryptionInfo", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // best-effort
+        }
+    }
+
+    private sealed class PackageInspection
+    {
+        public bool HasContentTypes { get; set; }
+        public bool HasMainDocument { get; set; }
+        public string? RejectedReason { get; set; }
     }
 }

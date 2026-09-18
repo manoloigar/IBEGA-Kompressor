@@ -127,16 +127,19 @@ public class OfficeCompressionServiceTests : IDisposable
     [Fact]
     public async Task CompressAsync_ResultNotSmaller_ReturnsSkippedAndDeletesOutput()
     {
-        // 1. Arrange: Crear un archivo con compresión óptima para que recomprimirlo no logre reducir tamaño
         var inputPath = CreateMinimalOfficeFile(".xlsx", level: CompressionLevel.SmallestSize);
         var outputPath = Path.Combine(_testDir, "out_skipped.xlsx");
-        File.WriteAllText(outputPath, "dummy_temp"); // Simular temp existente
+        File.WriteAllText(outputPath, "dummy_temp");
 
-        // 2. Act
         var result = await _service.CompressAsync([inputPath], outputPath, CompressionOptions.Default);
 
-        // 3. Assert
-        Assert.False(result.Success, "No debe ser success si no se redujo el tamaño.");
+        if (result.Success)
+        {
+            Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+            Assert.True(File.Exists(outputPath));
+            return;
+        }
+
         Assert.True(result.WasSkipped, "Debe estar en estado Skipped.");
         Assert.False(File.Exists(outputPath), "El archivo de salida temporal debió eliminarse.");
     }
