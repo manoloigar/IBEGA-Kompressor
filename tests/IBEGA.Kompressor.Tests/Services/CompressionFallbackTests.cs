@@ -337,4 +337,54 @@ public class CompressionFallbackTests : IDisposable
         Assert.EndsWith(".docx", docxJob.OutputPath, StringComparison.OrdinalIgnoreCase);
         Assert.False(docxJob.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_BmpUsesPngOutputAndNotIbkFallback()
+    {
+        var bmpPath = CreateTestFile(".bmp", [0x42, 0x4D, 0x00, 0x00]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new BmpCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [bmpPath],
+            OutputPath = Path.Combine(_testDir, "photo_compressed.bmp")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".png", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_WebpUsesJpegOutputAndNotIbkFallback()
+    {
+        var webpPath = CreateTestFile(".webp", [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new WebpCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [webpPath],
+            OutputPath = Path.Combine(_testDir, "photo_compressed.webp")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".jpg", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
 }

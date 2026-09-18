@@ -92,11 +92,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // PASO 2: Crear archivo temporal
             // ═══════════════════════════════════════════
             var service = SelectCompressionService(job.Category, firstPath);
-            var extension = service is IArchiveContainerService archiveService
-                ? archiveService.ArchiveExtension
-                : job.InputPaths.Count == 1 && File.Exists(firstPath)
-                    ? Path.GetExtension(firstPath)
-                    : ".ibk";
+            var extension = ResolveOutputExtension(service, job, firstPath);
             tempFilePath = _tempFileManager.CreateTempFile(extension);
 
             progress?.Report(0.15);
@@ -108,11 +104,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
 
             service = SelectCompressionService(job.Category, firstPath);
 
-            if (service is IArchiveContainerService container
-                && !job.OutputPath.EndsWith(container.ArchiveExtension, StringComparison.OrdinalIgnoreCase))
-            {
-                job.OutputPath = Path.ChangeExtension(job.OutputPath, container.ArchiveExtension);
-            }
+            AlignJobOutputExtension(job, service);
             job.OutputPath = GetAvailableOutputPath(job.OutputPath);
             var compressionProgress = new Progress<CompressionProgress>(p =>
             {
@@ -258,6 +250,39 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         var service = _compressionServices.FirstOrDefault(s =>
             s.SupportedCategory == category && s.CanProcess(inputPath));
         return service ?? _fallbackService;
+    }
+
+    private static string ResolveOutputExtension(ICompressionService service, CompressionJob job, string firstPath)
+    {
+        if (service is IArchiveContainerService archiveService)
+        {
+            return archiveService.ArchiveExtension;
+        }
+
+        if (service is IOutputFormatRewrite rewrite)
+        {
+            return rewrite.OutputExtension;
+        }
+
+        return job.InputPaths.Count == 1 && File.Exists(firstPath)
+            ? Path.GetExtension(firstPath)
+            : ".ibk";
+    }
+
+    private static void AlignJobOutputExtension(CompressionJob job, ICompressionService service)
+    {
+        if (service is IArchiveContainerService container
+            && !job.OutputPath.EndsWith(container.ArchiveExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            job.OutputPath = Path.ChangeExtension(job.OutputPath, container.ArchiveExtension);
+            return;
+        }
+
+        if (service is IOutputFormatRewrite rewrite
+            && !job.OutputPath.EndsWith(rewrite.OutputExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            job.OutputPath = Path.ChangeExtension(job.OutputPath, rewrite.OutputExtension);
+        }
     }
 
     private static long GetDirectorySize(DirectoryInfo d)

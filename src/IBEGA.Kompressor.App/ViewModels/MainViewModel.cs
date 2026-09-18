@@ -189,7 +189,7 @@ public partial class MainViewModel : ObservableObject
         {
             var filePath = toCompress[0];
             var fileName = Path.GetFileNameWithoutExtension(filePath);
-            var extension = Path.GetExtension(filePath);
+            var extension = CompressedOutputExtension(filePath);
             var outputPath = GetAvailableOutputPath(
                 Path.Combine(outputDirectory, $"{fileName}_compressed{extension}"));
 
@@ -248,6 +248,22 @@ public partial class MainViewModel : ObservableObject
         }
 
         return "Archive";
+    }
+
+    private static string CompressedOutputExtension(string inputPath)
+    {
+        var extension = Path.GetExtension(inputPath);
+        if (string.Equals(extension, ".bmp", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".png";
+        }
+
+        if (string.Equals(extension, ".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return ".jpg";
+        }
+
+        return extension;
     }
 
     private static string GetAvailableOutputPath(string outputPath)
