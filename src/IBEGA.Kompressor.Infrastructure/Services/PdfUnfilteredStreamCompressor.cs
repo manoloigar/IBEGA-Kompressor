@@ -135,7 +135,7 @@ internal static class PdfUnfilteredStreamCompressor
     }
 
     private static async Task<byte[]?> TryRecompressDctAsync(
-        ReadOnlySpan<byte> original,
+        byte[] original,
         int quality,
         Func<byte[], int, CancellationToken, Task<byte[]?>> jpegRecompress,
         CancellationToken cancellationToken)
@@ -150,14 +150,14 @@ internal static class PdfUnfilteredStreamCompressor
             return null;
         }
 
+        var header = Encoding.ASCII.GetString(dict);
         var recompressedJpeg = await jpegRecompress(raw, quality, cancellationToken).ConfigureAwait(false);
         if (recompressedJpeg == null || recompressedJpeg.Length >= raw.Length)
         {
             return null;
         }
 
-        var header = ReplaceLength(Encoding.ASCII.GetString(dict), recompressedJpeg.Length);
-        return BuildStreamObject(header, recompressedJpeg);
+        return BuildStreamObject(ReplaceLength(header, recompressedJpeg.Length), recompressedJpeg);
     }
 
     private static bool TryGetStreamPayload(ReadOnlySpan<byte> original, out ReadOnlySpan<byte> dict, out byte[] raw)
