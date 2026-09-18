@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -29,6 +30,21 @@ public sealed partial class MainPage : Page
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         ProtectCheckBox.IsChecked = _viewModel.ProtectWithPassword;
         DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+        Unloaded += OnUnloaded;
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
+        DestinationText.Text = "Destino: " + _viewModel.OutputDirectoryDisplay;
+        UpdateButtonStates();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Unloaded -= OnUnloaded;
     }
 
     private void OnPowerSelectionChanged(object sender, SelectionChangedEventArgs e)

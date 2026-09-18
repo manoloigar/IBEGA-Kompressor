@@ -1,0 +1,48 @@
+<Page
+    x:Class="IBEGA.Kompressor.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
+    <ScrollViewer>
+        <StackPanel Padding="32" Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
+            <StackPanel Spacing="4">
+                <TextBlock Text="Ajustes"
+                           Style="{StaticResource TitleTextBlockStyle}"
+                           FontWeight="Bold" />
+                <TextBlock Text="Se guardan en este equipo. La contraseña AES nunca se guarda."
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Carpeta de destino"
+                           Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="DestinationText"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="ChangeDestinationButton"
+                        Content="Cambiar carpeta"
+                        Click="OnChangeDestinationClick" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Potencia por defecto"
+                           Style="{StaticResource SubtitleTextBlockStyle}" />
+                <ComboBox x:Name="PowerComboBox"
+                          MinWidth="220"
+                          SelectionChanged="OnPowerSelectionChanged">
+                    <ComboBoxItem Content="Rápida" />
+                    <ComboBoxItem Content="Equilibrada" />
+                    <ComboBoxItem Content="Máxima" />
+                </ComboBox>
+            </StackPanel>
+
+            <ToggleSwitch x:Name="OpenFolderToggle"
+                          Header="Abrir el destino al terminar"
+                          OffContent="No"
+                          OnContent="Sí"
+                          Toggled="OnOpenFolderToggled" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

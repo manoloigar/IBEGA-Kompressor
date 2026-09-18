@@ -253,7 +253,9 @@ public partial class MainViewModel : ObservableObject
     private static string CompressedOutputExtension(string inputPath)
     {
         var extension = Path.GetExtension(inputPath);
-        if (string.Equals(extension, ".bmp", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(extension, ".bmp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".tif", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase))
         {
             return ".png";
         }
@@ -328,6 +330,7 @@ public partial class MainViewModel : ObservableObject
                     _cts.Token,
                     progress);
 
+                job.CompressedSizeBytes = result.CompressedSizeBytes;
                 Results.Add(result);
                 CompletedCount = i + 1;
             }
@@ -335,6 +338,13 @@ public partial class MainViewModel : ObservableObject
             StatusMessage = _cts.Token.IsCancellationRequested
                 ? "Operación cancelada."
                 : BuildCompletionSummary();
+
+            if (!_cts.Token.IsCancellationRequested
+                && _settingsService.OpenOutputFolderWhenDone
+                && Results.Any(r => r.Success))
+            {
+                OpenOutputFolder();
+            }
         }
         catch (Exception ex)
         {

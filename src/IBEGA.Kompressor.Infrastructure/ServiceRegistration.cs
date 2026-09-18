@@ -22,6 +22,7 @@ public static class ServiceRegistration
         services.AddSingleton<ICompressionService, Services.JpegCompressionService>();
         services.AddSingleton<ICompressionService, Services.PngCompressionService>();
         services.AddSingleton<ICompressionService, Services.BmpCompressionService>();
+        services.AddSingleton<ICompressionService, Services.TiffCompressionService>();
         services.AddSingleton<ICompressionService, Services.WebpCompressionService>();
         services.AddSingleton<ICompressionService, Services.PdfCompressionService>();
         services.AddSingleton<ICompressionService, Services.OfficeCompressionService>();

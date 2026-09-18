@@ -27,6 +27,7 @@ public sealed class FileCategorizationServiceTests : IDisposable
     [InlineData(".png", new byte[] { 0x89, 0x50, 0x4E, 0x47 }, FileCategory.Image)]
     [InlineData(".bmp", new byte[] { 0x42, 0x4D }, FileCategory.Image)]
     [InlineData(".webp", new byte[] { 0x52, 0x49, 0x46, 0x46 }, FileCategory.Image)]
+    [InlineData(".tif", new byte[] { 0x49, 0x49, 0x2A, 0x00 }, FileCategory.Image)]
     [InlineData(".zip", new byte[] { 0x50, 0x4B, 0x03, 0x04 }, FileCategory.Archive)]
     [InlineData(".docx", new byte[] { 0x50, 0x4B, 0x03, 0x04 }, FileCategory.Office)]
     [InlineData(".xlsx", new byte[] { 0x50, 0x4B, 0x03, 0x04 }, FileCategory.Office)]
@@ -95,6 +96,7 @@ public sealed class FileCategorizationServiceTests : IDisposable
         Assert.Contains(".png", extensions);
         Assert.Contains(".webp", extensions);
         Assert.Contains(".bmp", extensions);
+        Assert.Contains(".tif", extensions);
     }
 
     // ── Helpers ──

@@ -387,4 +387,29 @@ public class CompressionFallbackTests : IDisposable
         Assert.EndsWith(".jpg", job.OutputPath, StringComparison.OrdinalIgnoreCase);
         Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_TiffUsesPngOutputAndNotIbkFallback()
+    {
+        var tiffPath = CreateTestFile(".tif", [0x49, 0x49, 0x2A, 0x00]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new TiffCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [tiffPath],
+            OutputPath = Path.Combine(_testDir, "scan_compressed.tif")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".png", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
 }

@@ -79,6 +79,19 @@ public class CompressionJobTests
 
         Assert.Equal("report.pdf", job.FileName);
     }
+
+    [Fact]
+    public void StatusDetail_Completed_ShowsSavings()
+    {
+        var job = new CompressionJob { InputPaths = ["a.bmp"], OutputPath = "a.png" }
+        {
+            OriginalSizeBytes = 1000,
+            CompressedSizeBytes = 400,
+            Status = CompressionJobStatus.Completed
+        };
+
+        Assert.Contains("60% menos", job.StatusDetail);
+    }
 }
 
 public class ValidationReportTests

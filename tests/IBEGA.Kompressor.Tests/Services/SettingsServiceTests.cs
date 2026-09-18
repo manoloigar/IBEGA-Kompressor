@@ -39,5 +39,22 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Equal("/tmp/out", reader.OutputDirectory);
         Assert.Equal(10, reader.DefaultQuality);
         Assert.Equal("es", reader.Language);
+        Assert.False(reader.OpenOutputFolderWhenDone);
+    }
+
+    [Fact]
+    public async Task SaveAndLoad_PersistsOpenOutputFolderWhenDone()
+    {
+        var writer = new SettingsService(_path)
+        {
+            OpenOutputFolderWhenDone = true,
+            DefaultQuality = 55
+        };
+        await writer.SaveAsync();
+
+        var reader = new SettingsService(_path);
+        await reader.LoadAsync();
+
+        Assert.True(reader.OpenOutputFolderWhenDone);
     }
 }

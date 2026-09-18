@@ -23,6 +23,11 @@ public interface ISettingsService
     int DefaultQuality { get; set; }
 
     /// <summary>
+    /// Si es true, abre la carpeta de destino al terminar un lote con éxito.
+    /// </summary>
+    bool OpenOutputFolderWhenDone { get; set; }
+
+    /// <summary>
     /// Guarda la configuración actual a disco.
     /// </summary>
     Task SaveAsync();

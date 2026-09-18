@@ -27,8 +27,10 @@ public partial class App : Application
             {
                 // Registrar todos los servicios de IBEGA Kompressor
                 services.AddIBEGAKompressor();
-                services.AddTransient<MainViewModel>();
+                services.AddSingleton<MainViewModel>();
+                services.AddSingleton<SettingsViewModel>();
                 services.AddTransient<Views.MainPage>();
+                services.AddTransient<Views.SettingsPage>();
             })
             .Build();
 

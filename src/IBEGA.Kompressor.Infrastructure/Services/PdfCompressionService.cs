@@ -6,8 +6,8 @@ using IBEGA.Kompressor.Core.Services.Interfaces;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Recomprime un PDF localmente: primero Flate sobre streams sin filtro
-/// (PDF clásico) y luego un rebuild PDFsharp. Se queda con el más pequeño.
+/// Recomprime un PDF localmente: Flate en streams sin filtro, JPEG en
+/// imágenes DCTDecode, y un rebuild PDFsharp. Se queda con el más pequeño.
 /// </summary>
 public sealed class PdfCompressionService : ICompressionService
 {
@@ -38,7 +38,6 @@ public sealed class PdfCompressionService : ICompressionService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await Task.CompletedTask.ConfigureAwait(false);
             progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 0, 0, 0, 1));
 
             var directory = Path.GetDirectoryName(outputPath);
@@ -54,7 +53,12 @@ public sealed class PdfCompressionService : ICompressionService
             string? bestPath = null;
             var bestSize = long.MaxValue;
 
-            if (PdfUnfilteredStreamCompressor.TryWrite(inputPath, flateCandidate, cancellationToken))
+            if (await PdfUnfilteredStreamCompressor.TryWrite(
+                    inputPath,
+                    flateCandidate,
+                    options.Quality,
+                    WinRtJpegBytesRecompressor.RecompressAsync,
+                    cancellationToken).ConfigureAwait(false))
             {
                 ConsiderCandidate(flateCandidate, inputInfo.Length, ref bestPath, ref bestSize);
             }

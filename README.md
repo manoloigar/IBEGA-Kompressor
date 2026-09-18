@@ -6,10 +6,13 @@ Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guard
 
 ## Qué hace hoy
 
-- **JPEG** y **PNG** se recomprimen con motores de imagen.
-- **PDF** se reescribe con Flate máximo (PDFsharp); si no hay ahorro, se descarta.
+- **JPEG** y **PNG** se recomprimen con los códecs de Windows.
+- **BMP** y **TIFF** se entregan como PNG (sin tocar el original).
+- **WebP** se entrega como JPEG con la potencia elegida.
+- **PDF** clásico: streams sin filtro → Flate; imágenes JPEG embebidas → se recomprimen. Si no hay ahorro, se descarta.
 - **Office (DOCX/XLSX/PPTX)** se recomprime el paquete OOXML.
 - Carpetas y lotes salen en un contenedor **`.ibk`**: tar + **Zstandard**, con **AES-256-GCM** si pones clave.
+- Ajustes locales: destino, potencia por defecto y abrir carpeta al terminar.
 - ZIP sigue en el código como formato de compatibilidad; el producto usa IBK.
 - Validación SHA-256 del resultado y archivos temporales aislados.
 

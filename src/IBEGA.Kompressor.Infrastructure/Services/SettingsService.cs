@@ -19,6 +19,9 @@ public sealed class SettingsService : ISettingsService
     /// <inheritdoc />
     public int DefaultQuality { get; set; } = 55;
 
+    /// <inheritdoc />
+    public bool OpenOutputFolderWhenDone { get; set; }
+
     public SettingsService()
     {
         var appData = Path.Combine(
@@ -48,7 +51,8 @@ public sealed class SettingsService : ISettingsService
         {
             OutputDirectory = OutputDirectory,
             Language = Language,
-            DefaultQuality = DefaultQuality
+            DefaultQuality = DefaultQuality,
+            OpenOutputFolderWhenDone = OpenOutputFolderWhenDone
         };
 
         var json = JsonSerializer.Serialize(data, new JsonSerializerOptions
@@ -74,6 +78,7 @@ public sealed class SettingsService : ISettingsService
                 OutputDirectory = data.OutputDirectory;
                 Language = data.Language ?? "es";
                 DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 55;
+                OpenOutputFolderWhenDone = data.OpenOutputFolderWhenDone;
             }
         }
         catch
@@ -87,5 +92,6 @@ public sealed class SettingsService : ISettingsService
         public string? OutputDirectory { get; set; }
         public string? Language { get; set; }
         public int DefaultQuality { get; set; }
+        public bool OpenOutputFolderWhenDone { get; set; }
     }
 }

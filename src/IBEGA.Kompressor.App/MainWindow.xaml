@@ -3,5 +3,27 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="IBEGA Kompressor">
-    <Frame x:Name="RootFrame" />
+
+    <NavigationView x:Name="RootNav"
+                    IsSettingsVisible="False"
+                    IsBackButtonVisible="Collapsed"
+                    PaneDisplayMode="Left"
+                    OpenPaneLength="200"
+                    IsPaneToggleButtonVisible="True"
+                    ItemInvoked="OnNavigationItemInvoked"
+                    Loaded="OnNavigationLoaded">
+        <NavigationView.MenuItems>
+            <NavigationViewItem Content="Comprimir" Tag="compress">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE8A5;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+            <NavigationViewItem Content="Ajustes" Tag="settings">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE713;" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.MenuItems>
+        <Frame x:Name="RootFrame" />
+    </NavigationView>
 </Window>

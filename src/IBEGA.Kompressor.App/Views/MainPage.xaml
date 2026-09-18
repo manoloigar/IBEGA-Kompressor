@@ -26,7 +26,7 @@
             <TextBlock Text="IBEGA Kompressor"
                        Style="{StaticResource TitleTextBlockStyle}"
                        FontWeight="Bold" />
-            <TextBlock Text="JPEG, PNG, BMP, WebP, PDF y Office en local. Carpetas y lotes van a .ibk."
+            <TextBlock Text="JPEG, PNG, BMP, TIFF, WebP, PDF y Office en local. Carpetas y lotes van a .ibk."
                        Style="{StaticResource CaptionTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <TextBlock x:Name="DestinationText"
@@ -131,9 +131,11 @@
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
 
                         <TextBlock Grid.Column="3"
-                                   Text="{Binding Status}"
+                                   Text="{Binding StatusDetail}"
                                    VerticalAlignment="Center"
-                                   FontWeight="SemiBold" />
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="260" />
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>

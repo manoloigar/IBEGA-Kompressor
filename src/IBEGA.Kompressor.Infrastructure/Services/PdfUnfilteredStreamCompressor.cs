@@ -5,8 +5,8 @@ using System.Text;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Recomprime streams PDF que no tienen /Filter usando Flate (zlib).
-/// Solo opera sobre PDF clásicos con xref de tabla; no toca object streams.
+/// Recomprime streams de PDF clásicos (xref de tabla): Flate si no hay /Filter
+/// y JPEG si el filtro es DCTDecode. No toca object streams.
 /// </summary>
 internal static class PdfUnfilteredStreamCompressor
 {
@@ -15,7 +15,15 @@ internal static class PdfUnfilteredStreamCompressor
     private static readonly byte[] StreamToken = "stream"u8.ToArray();
     private static readonly byte[] EndStreamToken = "endstream"u8.ToArray();
 
-    public static bool TryWrite(string inputPath, string outputPath, CancellationToken cancellationToken)
+    public static Task<bool> TryWrite(string inputPath, string outputPath, CancellationToken cancellationToken)
+        => TryWrite(inputPath, outputPath, quality: 55, jpegRecompress: null, cancellationToken);
+
+    public static async Task<bool> TryWrite(
+        string inputPath,
+        string outputPath,
+        int quality,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -41,10 +49,13 @@ internal static class PdfUnfilteredStreamCompressor
             while (TryFindNextObject(source, cursor, out var objectNumber, out var objStart, out var objEnd))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var original = source.AsSpan(objStart, objEnd - objStart);
-                objects[objectNumber] = TryRecompressObject(original, out var recompressed)
-                    ? recompressed
-                    : original.ToArray();
+                var original = source.AsSpan(objStart, objEnd - objStart).ToArray();
+                objects[objectNumber] = await RecompressObjectAsync(
+                        original,
+                        quality,
+                        jpegRecompress,
+                        cancellationToken)
+                    .ConfigureAwait(false);
                 cursor = objEnd;
             }
 
@@ -68,22 +79,99 @@ internal static class PdfUnfilteredStreamCompressor
         }
     }
 
-    private static bool TryRecompressObject(ReadOnlySpan<byte> original, out byte[] recompressed)
+    private static async Task<byte[]> RecompressObjectAsync(
+        byte[] original,
+        int quality,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        CancellationToken cancellationToken)
+    {
+        if (TryRecompressUnfiltered(original, out var flate))
+        {
+            return flate;
+        }
+
+        if (jpegRecompress != null)
+        {
+            var jpeg = await TryRecompressDctAsync(original, quality, jpegRecompress, cancellationToken)
+                .ConfigureAwait(false);
+            if (jpeg != null)
+            {
+                return jpeg;
+            }
+        }
+
+        return original;
+    }
+
+    private static bool TryRecompressUnfiltered(ReadOnlySpan<byte> original, out byte[] recompressed)
     {
         recompressed = [];
+        if (!TryGetStreamPayload(original, out var dict, out var raw))
+        {
+            return false;
+        }
+
+        if (Contains(dict, "/Filter"u8))
+        {
+            return false;
+        }
+
+        if (raw.Length >= 2 && raw[0] == 0x78 && (raw[1] == 0x01 || raw[1] == 0x9C || raw[1] == 0xDA))
+        {
+            return false;
+        }
+
+        var compressed = Flate(raw);
+        if (compressed.Length >= raw.Length)
+        {
+            return false;
+        }
+
+        var header = Encoding.ASCII.GetString(dict);
+        header = ReplaceLength(header, compressed.Length);
+        header = header.Replace(">>", "/Filter /FlateDecode >>", StringComparison.Ordinal);
+        recompressed = BuildStreamObject(header, compressed);
+        return true;
+    }
+
+    private static async Task<byte[]?> TryRecompressDctAsync(
+        ReadOnlySpan<byte> original,
+        int quality,
+        Func<byte[], int, CancellationToken, Task<byte[]?>> jpegRecompress,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetStreamPayload(original, out var dict, out var raw))
+        {
+            return null;
+        }
+
+        if (!Contains(dict, "/DCTDecode"u8))
+        {
+            return null;
+        }
+
+        var recompressedJpeg = await jpegRecompress(raw, quality, cancellationToken).ConfigureAwait(false);
+        if (recompressedJpeg == null || recompressedJpeg.Length >= raw.Length)
+        {
+            return null;
+        }
+
+        var header = ReplaceLength(Encoding.ASCII.GetString(dict), recompressedJpeg.Length);
+        return BuildStreamObject(header, recompressedJpeg);
+    }
+
+    private static bool TryGetStreamPayload(ReadOnlySpan<byte> original, out ReadOnlySpan<byte> dict, out byte[] raw)
+    {
+        dict = [];
+        raw = [];
         var streamKeyword = IndexOf(original, StreamToken, 0);
         if (streamKeyword < 0)
         {
             return false;
         }
 
-        var dict = original[..streamKeyword];
-        if (Contains(dict, "/Filter"u8) || !Contains(dict, "/Length"u8))
-        {
-            return false;
-        }
-
-        if (TryGetIndirectLength(dict))
+        dict = original[..streamKeyword];
+        if (!Contains(dict, "/Length"u8) || TryGetIndirectLength(dict))
         {
             return false;
         }
@@ -105,31 +193,17 @@ internal static class PdfUnfilteredStreamCompressor
             return false;
         }
 
-        var raw = original.Slice(streamDataStart, length).ToArray();
-        if (raw.Length >= 2 && raw[0] == 0x78 && (raw[1] == 0x01 || raw[1] == 0x9C || raw[1] == 0xDA))
-        {
-            return false;
-        }
+        raw = original.Slice(streamDataStart, length).ToArray();
+        return true;
+    }
 
-        var compressed = Flate(raw);
-        if (compressed.Length >= raw.Length)
-        {
-            return false;
-        }
-
-        var header = Encoding.ASCII.GetString(dict);
-        header = ReplaceLength(header, compressed.Length);
-        if (!header.Contains("/Filter", StringComparison.Ordinal))
-        {
-            header = header.Replace(">>", "/Filter /FlateDecode >>", StringComparison.Ordinal);
-        }
-
+    private static byte[] BuildStreamObject(string header, byte[] payload)
+    {
         using var output = new MemoryStream();
         output.Write(Encoding.ASCII.GetBytes(header.TrimEnd() + "\nstream\n"));
-        output.Write(compressed);
+        output.Write(payload);
         output.Write("\nendstream\nendobj\n"u8);
-        recompressed = output.ToArray();
-        return true;
+        return output.ToArray();
     }
 
     private static void WriteClassicPdf(
