@@ -19,10 +19,10 @@ jobs:
         dotnet-version: '10.0.x'
 
     - name: Restore dependencies
-      run: dotnet restore IBEGAKompressor.sln
+      run: dotnet restore IBEGAKompressor.sln -p:Platform=x64
 
     - name: Build
-      run: dotnet build IBEGAKompressor.sln --no-restore -v:n
+      run: dotnet build IBEGAKompressor.sln --no-restore -p:Platform=x64 -v:n
 
     - name: Test
-      run: dotnet test IBEGAKompressor.sln --no-build --verbosity normal
+      run: dotnet test IBEGAKompressor.sln --no-build -p:Platform=x64 --verbosity normal

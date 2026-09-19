@@ -33,10 +33,12 @@ Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guard
 ## Desarrollo
 
 ```bash
-dotnet build
-dotnet test
-dotnet run --project src/IBEGA.Kompressor.App
+dotnet build -p:Platform=x64
+dotnet test -p:Platform=x64
+dotnet run --project src/IBEGA.Kompressor.App -p:Platform=x64
 ```
+
+WinUI self-contained exige **x64** (no AnyCPU). Si Visual Studio dice Any CPU, cambia la plataforma a x64. En un PC ARM: `-p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64` (esa RID aún no está en el `.csproj`).
 
 ## Licencia
 
