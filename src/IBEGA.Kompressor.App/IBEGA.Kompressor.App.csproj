@@ -48,4 +48,9 @@
     </Content>
   </ItemGroup>
 
+  <Target Name="SignUnpackagedHostIfLocalCertPresent" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\sign-unpackaged-host.ps1&quot; -TargetPath &quot;$(TargetDir)$(TargetName).exe&quot;"
+          IgnoreExitCode="true" />
+  </Target>
+
 </Project>

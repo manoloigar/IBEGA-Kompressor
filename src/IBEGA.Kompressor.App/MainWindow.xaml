@@ -31,32 +31,32 @@
                    Margin="0,8,0,0" />
         </Grid>
 
-        <NavigationView x:Name="RootNav"
-                        Grid.Row="1"
-                        IsSettingsVisible="False"
-                        IsBackButtonVisible="Collapsed"
-                        PaneDisplayMode="LeftCompact"
-                        IsPaneOpen="False"
-                        CompactPaneLength="52"
-                        OpenPaneLength="200"
-                        IsPaneToggleButtonVisible="True"
-                        PaneTitle="IBEGA DEVELOPMENT"
-                        Background="#000000"
-                        ItemInvoked="OnNavigationItemInvoked"
-                        Loaded="OnNavigationLoaded">
-            <NavigationView.MenuItems>
-                <NavigationViewItem Content="Comprimir" Tag="compress">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8A5;" Foreground="#D01010" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Ajustes" Tag="settings">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" Foreground="#FFFFFF" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <Frame x:Name="RootFrame" Background="#000000" />
-        </NavigationView>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="52" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Background="#000000" Padding="4,12,4,12" Spacing="8">
+                <Button x:Name="CompressNavButton"
+                        Click="OnCompressNavClick"
+                        HorizontalAlignment="Stretch"
+                        Padding="0"
+                        Background="#000000">
+                    <FontIcon Glyph="&#xE8A5;" Foreground="#D01010" />
+                </Button>
+                <Button x:Name="SettingsNavButton"
+                        Click="OnSettingsNavClick"
+                        HorizontalAlignment="Stretch"
+                        Padding="0"
+                        Background="#000000">
+                    <FontIcon Glyph="&#xE713;" Foreground="#FFFFFF" />
+                </Button>
+            </StackPanel>
+
+            <Frame x:Name="RootFrame"
+                   Grid.Column="1"
+                   Background="#000000" />
+        </Grid>
     </Grid>
 </Window>

@@ -11,16 +11,36 @@ public static class Program
     public static void Main()
     {
         StartupLog.Write("Main enter " + AppContext.BaseDirectory);
+        StartupLog.Write("apt=" + Thread.CurrentThread.GetApartmentState()
+            + " x64=" + Environment.Is64BitProcess
+            + " host=" + Environment.ProcessPath);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            StartupLog.Write(e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()),
+                "AppDomain.UnhandledException");
+        };
         try
         {
+            StartupLog.Write("InitializeComWrappers");
             ComWrappersSupport.InitializeComWrappers();
-            Application.Start(_ =>
+            StartupLog.Write("Application.Start");
+            Application.Start(p =>
             {
-                var context = new DispatcherQueueSynchronizationContext(
-                    DispatcherQueue.GetForCurrentThread());
-                SynchronizationContext.SetSynchronizationContext(context);
-                StartupLog.Write("creating App");
-                _ = new App();
+                try
+                {
+                    StartupLog.Write("callback enter");
+                    var context = new DispatcherQueueSynchronizationContext(
+                        DispatcherQueue.GetForCurrentThread());
+                    SynchronizationContext.SetSynchronizationContext(context);
+                    StartupLog.Write("creating App");
+                    _ = new App();
+                    StartupLog.Write("App constructed");
+                }
+                catch (Exception ex)
+                {
+                    StartupLog.Write(ex, "Application.Start callback");
+                    throw;
+                }
             });
             StartupLog.Write("Application.Start returned");
         }

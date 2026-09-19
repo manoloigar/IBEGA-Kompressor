@@ -28,7 +28,6 @@ public partial class App : Application
         {
             InitializeComponent();
             UnhandledException += OnAppUnhandledException;
-            TryApplyIbegaBrand();
 
             _host = Host.CreateDefaultBuilder()
                 .ConfigureServices((_, services) =>
@@ -61,11 +60,13 @@ public partial class App : Application
 
             var tempManager = Services.GetRequiredService<ITempFileManager>();
             tempManager.CleanupOrphans();
+            StartupLog.Write("settings ready");
 
             StartupLog.Write("creating MainWindow");
             MainWindow = new MainWindow();
             MainWindow.Activate();
             StartupLog.Write("MainWindow activated");
+            TryApplyIbegaBrand();
         }
         catch (Exception ex)
         {

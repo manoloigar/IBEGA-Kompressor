@@ -8,10 +8,23 @@ public sealed partial class MainWindow : Window
 {
     public MainWindow()
     {
+        StartupLog.Write("MainWindow ctor");
         InitializeComponent();
+        StartupLog.Write("MainWindow InitializeComponent");
         Title = "IBEGA Kompressor";
         Activated += OnWindowActivated;
         TryLoadTitleLogo();
+        RootFrame.Loaded += OnRootFrameLoaded;
+        StartupLog.Write("MainWindow ctor done");
+    }
+
+    private void OnRootFrameLoaded(object sender, RoutedEventArgs e)
+    {
+        RootFrame.Loaded -= OnRootFrameLoaded;
+        if (RootFrame.Content is null)
+        {
+            RootFrame.Navigate(typeof(Views.MainPage));
+        }
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs e)
@@ -69,28 +82,19 @@ public sealed partial class MainWindow : Window
         titleBar.InactiveForegroundColor = muted;
     }
 
-    private void OnNavigationLoaded(object sender, RoutedEventArgs e)
+    private void OnCompressNavClick(object sender, RoutedEventArgs e)
     {
-        RootNav.SelectedItem = RootNav.MenuItems[0];
-        RootFrame.Navigate(typeof(Views.MainPage));
-    }
-
-    private void OnNavigationItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
-    {
-        var tag = args.InvokedItemContainer?.Tag as string;
-        if (string.Equals(tag, "settings", StringComparison.Ordinal))
-        {
-            if (RootFrame.CurrentSourcePageType != typeof(Views.SettingsPage))
-            {
-                RootFrame.Navigate(typeof(Views.SettingsPage));
-            }
-
-            return;
-        }
-
         if (RootFrame.CurrentSourcePageType != typeof(Views.MainPage))
         {
             RootFrame.Navigate(typeof(Views.MainPage));
+        }
+    }
+
+    private void OnSettingsNavClick(object sender, RoutedEventArgs e)
+    {
+        if (RootFrame.CurrentSourcePageType != typeof(Views.SettingsPage))
+        {
+            RootFrame.Navigate(typeof(Views.SettingsPage));
         }
     }
 }
