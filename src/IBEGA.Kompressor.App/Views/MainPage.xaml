@@ -6,7 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:converters="using:IBEGA.Kompressor.App.Converters"
     mc:Ignorable="d"
-    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    Background="{StaticResource IbegaBlackBrush}">
 
     <Page.Resources>
         <converters:StringToVisibilityConverter x:Key="StringToVisibilityConverter" />
@@ -26,13 +26,14 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2">
-                <TextBlock Text="Comprimir"
-                           Style="{StaticResource TitleTextBlockStyle}"
-                           FontWeight="SemiBold" />
-                <TextBlock Text="Local, sin nube. Los originales no se tocan."
+            <StackPanel Spacing="6">
+                <Image Source="ms-appx:///Assets/ibega_dev_kompressor.png"
+                       Height="44"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Left" />
+                <TextBlock Text="IBEGA DEVELOPMENT · local, sin nube. Los originales no se tocan."
                            Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                           Foreground="{StaticResource IbegaMutedBrush}" />
             </StackPanel>
             <Button Grid.Column="1"
                     x:Name="SelectOutputButton"
@@ -90,14 +91,15 @@
 
         <Grid Grid.Row="2">
             <Border x:Name="EmptyStatePanel"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderBrush="{StaticResource IbegaRedBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="24">
+                    Padding="24"
+                    Background="{StaticResource IbegaBlackBrush}">
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Spacing="8">
-                    <FontIcon Glyph="&#xE8A5;" FontSize="32" />
+                    <FontIcon Glyph="&#xE8A5;" FontSize="32" Foreground="{StaticResource IbegaRedBrush}" />
                     <TextBlock Text="Suelta archivos o una carpeta"
                                HorizontalAlignment="Center"
                                FontWeight="SemiBold" />
@@ -112,9 +114,10 @@
             <ListView x:Name="FileListView"
                       SelectionMode="None"
                       Visibility="Collapsed"
-                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                      BorderBrush="{StaticResource IbegaStrokeBrush}"
                       BorderThickness="1"
-                      CornerRadius="8">
+                      CornerRadius="8"
+                      Background="{StaticResource IbegaBlackBrush}">
                 <ListView.ItemTemplate>
                     <DataTemplate>
                         <Grid Padding="12,8" ColumnSpacing="12">

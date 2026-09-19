@@ -4,29 +4,59 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="IBEGA Kompressor">
 
-    <NavigationView x:Name="RootNav"
-                    IsSettingsVisible="False"
-                    IsBackButtonVisible="Collapsed"
-                    PaneDisplayMode="LeftCompact"
-                    IsPaneOpen="False"
-                    CompactPaneLength="52"
-                    OpenPaneLength="188"
-                    IsPaneToggleButtonVisible="True"
-                    PaneTitle="IBEGA"
-                    ItemInvoked="OnNavigationItemInvoked"
-                    Loaded="OnNavigationLoaded">
-        <NavigationView.MenuItems>
-            <NavigationViewItem Content="Comprimir" Tag="compress">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE8A5;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-            <NavigationViewItem Content="Ajustes" Tag="settings">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xE713;" />
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-        </NavigationView.MenuItems>
-        <Frame x:Name="RootFrame" />
-    </NavigationView>
+    <Grid Background="{StaticResource IbegaBlackBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="AppTitleBar"
+              Grid.Row="0"
+              Background="{StaticResource IbegaBlackBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Rectangle Grid.ColumnSpan="3"
+                       Height="2"
+                       VerticalAlignment="Top"
+                       Fill="{StaticResource IbegaRedBrush}" />
+            <Image Grid.Column="1"
+                   Source="ms-appx:///Assets/ibega_development.png"
+                   Height="22"
+                   Stretch="Uniform"
+                   VerticalAlignment="Center"
+                   HorizontalAlignment="Left"
+                   Margin="0,8,0,0" />
+        </Grid>
+
+        <NavigationView x:Name="RootNav"
+                        Grid.Row="1"
+                        IsSettingsVisible="False"
+                        IsBackButtonVisible="Collapsed"
+                        PaneDisplayMode="LeftCompact"
+                        IsPaneOpen="False"
+                        CompactPaneLength="52"
+                        OpenPaneLength="200"
+                        IsPaneToggleButtonVisible="True"
+                        PaneTitle="IBEGA DEVELOPMENT"
+                        Background="{StaticResource IbegaBlackBrush}"
+                        ItemInvoked="OnNavigationItemInvoked"
+                        Loaded="OnNavigationLoaded">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Comprimir" Tag="compress">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8A5;" Foreground="{StaticResource IbegaRedBrush}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Ajustes" Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" Foreground="{StaticResource IbegaWhiteBrush}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <Frame x:Name="RootFrame" Background="{StaticResource IbegaBlackBrush}" />
+        </NavigationView>
+    </Grid>
 </Window>

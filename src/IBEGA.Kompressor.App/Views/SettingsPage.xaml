@@ -2,17 +2,22 @@
     x:Class="IBEGA.Kompressor.App.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    Background="{StaticResource IbegaBlackBrush}">
 
     <ScrollViewer>
         <StackPanel Padding="28,20" Spacing="24" MaxWidth="640" HorizontalAlignment="Left">
-            <StackPanel Spacing="4">
+            <StackPanel Spacing="8">
+                <Image Source="ms-appx:///Assets/ibega_development.png"
+                       Height="28"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Left" />
                 <TextBlock Text="Ajustes"
                            Style="{StaticResource TitleTextBlockStyle}"
-                           FontWeight="SemiBold" />
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource IbegaWhiteBrush}" />
                 <TextBlock Text="Solo en este equipo. La clave AES no se guarda nunca."
                            Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                           Foreground="{StaticResource IbegaMutedBrush}" />
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -43,6 +48,19 @@
                           OffContent="No abrir la carpeta"
                           OnContent="Abrir la carpeta de destino"
                           Toggled="OnOpenFolderToggled" />
+
+            <StackPanel Spacing="8" Margin="0,12,0,0">
+                <Rectangle Height="2"
+                           Width="48"
+                           HorizontalAlignment="Left"
+                           Fill="{StaticResource IbegaRedBrush}" />
+                <TextBlock Text="IBEGA DEVELOPMENT"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource IbegaWhiteBrush}" />
+                <TextBlock Text="Kompressor · privado · © IBEGA Development"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{StaticResource IbegaMutedBrush}" />
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>

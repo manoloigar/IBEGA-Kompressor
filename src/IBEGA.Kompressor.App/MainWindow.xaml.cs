@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.UI;
 
 namespace IBEGA.Kompressor.App;
 
@@ -10,6 +11,36 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Title = "IBEGA Kompressor";
         ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        ApplyIbegaTitleBar();
+    }
+
+    private void ApplyIbegaTitleBar()
+    {
+        var titleBar = AppWindow.TitleBar;
+        if (titleBar is null)
+        {
+            return;
+        }
+
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        var red = Color.FromArgb(255, 0xD0, 0x10, 0x10);
+        var redDark = Color.FromArgb(255, 0xA0, 0x0C, 0x0C);
+        var muted = Color.FromArgb(255, 0xB3, 0xB3, 0xB3);
+
+        titleBar.ForegroundColor = white;
+        titleBar.BackgroundColor = black;
+        titleBar.ButtonBackgroundColor = black;
+        titleBar.ButtonForegroundColor = white;
+        titleBar.ButtonHoverBackgroundColor = red;
+        titleBar.ButtonHoverForegroundColor = white;
+        titleBar.ButtonPressedBackgroundColor = redDark;
+        titleBar.ButtonPressedForegroundColor = white;
+        titleBar.ButtonInactiveBackgroundColor = black;
+        titleBar.ButtonInactiveForegroundColor = muted;
+        titleBar.InactiveBackgroundColor = black;
+        titleBar.InactiveForegroundColor = muted;
     }
 
     private void OnNavigationLoaded(object sender, RoutedEventArgs e)

@@ -35,4 +35,10 @@
     <ProjectReference Include="..\IBEGA.Kompressor.Infrastructure\IBEGA.Kompressor.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="Assets\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>
