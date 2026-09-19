@@ -23,26 +23,37 @@ public partial class App : Application
 
     public App()
     {
-        InitializeComponent();
-        ApplyIbegaBrand();
+        StartupLog.Write("App constructor");
+        try
+        {
+            InitializeComponent();
+            UnhandledException += OnAppUnhandledException;
+            TryApplyIbegaBrand();
 
-        _host = Host.CreateDefaultBuilder()
-            .ConfigureServices((_, services) =>
-            {
-                // Registrar todos los servicios de IBEGA Kompressor
-                services.AddIBEGAKompressor();
-                services.AddSingleton<MainViewModel>();
-                services.AddSingleton<SettingsViewModel>();
-                services.AddTransient<Views.MainPage>();
-                services.AddTransient<Views.SettingsPage>();
-            })
-            .Build();
+            _host = Host.CreateDefaultBuilder()
+                .ConfigureServices((_, services) =>
+                {
+                    services.AddIBEGAKompressor();
+                    services.AddSingleton<MainViewModel>();
+                    services.AddSingleton<SettingsViewModel>();
+                    services.AddTransient<Views.MainPage>();
+                    services.AddTransient<Views.SettingsPage>();
+                })
+                .Build();
 
-        Services = _host.Services;
+            Services = _host.Services;
+            StartupLog.Write("App constructor done");
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "App constructor");
+            throw;
+        }
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        StartupLog.Write("OnLaunched");
         try
         {
             var settingsService = Services.GetRequiredService<ISettingsService>();
@@ -51,11 +62,14 @@ public partial class App : Application
             var tempManager = Services.GetRequiredService<ITempFileManager>();
             tempManager.CleanupOrphans();
 
+            StartupLog.Write("creating MainWindow");
             MainWindow = new MainWindow();
             MainWindow.Activate();
+            StartupLog.Write("MainWindow activated");
         }
         catch (Exception ex)
         {
+            StartupLog.Write(ex, "OnLaunched");
             try
             {
                 var logDir = Path.Combine(
@@ -82,7 +96,31 @@ public partial class App : Application
     public static BitmapImage LoadBrandImage(string fileName)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
-        return new BitmapImage(new Uri(path, UriKind.Absolute));
+        if (!File.Exists(path))
+        {
+            StartupLog.Write("missing brand asset: " + path);
+            return new BitmapImage();
+        }
+
+        return new BitmapImage(new Uri(Path.GetFullPath(path), UriKind.Absolute));
+    }
+
+    private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        StartupLog.Write(e.Exception, "UnhandledException " + e.Message);
+        e.Handled = true;
+    }
+
+    private void TryApplyIbegaBrand()
+    {
+        try
+        {
+            ApplyIbegaBrand();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "ApplyIbegaBrand");
+        }
     }
 
     private void ApplyIbegaBrand()

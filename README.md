@@ -33,10 +33,17 @@ Flujo de producto: **soltar → comprimir fuerte → (opcional) cifrar → guard
 ## Desarrollo
 
 ```bash
-dotnet build -p:Platform=x64
+dotnet build src/IBEGA.Kompressor.App/IBEGA.Kompressor.App.csproj -p:Platform=x64
 dotnet test -p:Platform=x64
-dotnet run --project src/IBEGA.Kompressor.App -p:Platform=x64
 ```
+
+`dotnet run` a veces solo compila y no deja el proceso WinUI. Arranca el `.exe` generado:
+
+```powershell
+& "src\IBEGA.Kompressor.App\bin\x64\Debug\net10.0-windows10.0.22621.0\win-x64\IBEGA.Kompressor.App.exe"
+```
+
+Si no abre ventana, mira `%TEMP%\IBEGA-Kompressor-startup.log` y `%LocalAppData%\IBEGA-Kompressor\startup.log`.
 
 WinUI self-contained exige **x64** (no AnyCPU). Si Visual Studio dice Any CPU, cambia la plataforma a x64. En un PC ARM: `-p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64` (esa RID aún no está en el `.csproj`).
 

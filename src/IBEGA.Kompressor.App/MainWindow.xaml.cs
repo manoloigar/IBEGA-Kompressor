@@ -10,15 +10,40 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "IBEGA Kompressor";
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(AppTitleBar);
-        TitleLogo.Source = App.LoadBrandImage("ibega_lockup.png");
-        ApplyIbegaTitleBar();
+        Activated += OnWindowActivated;
+        TryLoadTitleLogo();
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs e)
+    {
+        Activated -= OnWindowActivated;
+        try
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(AppTitleBar);
+            ApplyIbegaTitleBar();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "title bar");
+        }
+    }
+
+    private void TryLoadTitleLogo()
+    {
+        try
+        {
+            TitleLogo.Source = App.LoadBrandImage("ibega_lockup.png");
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "title logo");
+        }
     }
 
     private void ApplyIbegaTitleBar()
     {
-        var titleBar = AppWindow.TitleBar;
+        var titleBar = AppWindow?.TitleBar;
         if (titleBar is null)
         {
             return;
