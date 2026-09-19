@@ -26,12 +26,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="6">
-                <Image Source="ms-appx:///Assets/ibega_dev_kompressor.png"
-                       Height="44"
+            <StackPanel Spacing="8">
+                <Image Source="ms-appx:///Assets/ibega_stacked.png"
+                       Height="72"
                        Stretch="Uniform"
                        HorizontalAlignment="Left" />
-                <TextBlock Text="IBEGA DEVELOPMENT · local, sin nube. Los originales no se tocan."
+                <TextBlock Text="Kompressor · local, sin nube. Los originales no se tocan."
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{StaticResource IbegaMutedBrush}" />
             </StackPanel>

@@ -23,8 +23,8 @@
                        VerticalAlignment="Top"
                        Fill="{StaticResource IbegaRedBrush}" />
             <Image Grid.Column="1"
-                   Source="ms-appx:///Assets/ibega_development.png"
-                   Height="22"
+                   Source="ms-appx:///Assets/ibega_lockup.png"
+                   Height="24"
                    Stretch="Uniform"
                    VerticalAlignment="Center"
                    HorizontalAlignment="Left"

@@ -7,8 +7,8 @@
     <ScrollViewer>
         <StackPanel Padding="28,20" Spacing="24" MaxWidth="640" HorizontalAlignment="Left">
             <StackPanel Spacing="8">
-                <Image Source="ms-appx:///Assets/ibega_development.png"
-                       Height="28"
+                <Image Source="ms-appx:///Assets/ibega_stacked.png"
+                       Height="56"
                        Stretch="Uniform"
                        HorizontalAlignment="Left" />
                 <TextBlock Text="Ajustes"
@@ -54,9 +54,10 @@
                            Width="48"
                            HorizontalAlignment="Left"
                            Fill="{StaticResource IbegaRedBrush}" />
-                <TextBlock Text="IBEGA DEVELOPMENT"
-                           FontWeight="SemiBold"
-                           Foreground="{StaticResource IbegaWhiteBrush}" />
+                <Image Source="ms-appx:///Assets/ibega_lockup.png"
+                       Height="28"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Left" />
                 <TextBlock Text="Kompressor · privado · © IBEGA Development"
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{StaticResource IbegaMutedBrush}" />
