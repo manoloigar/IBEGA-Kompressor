@@ -8,36 +8,6 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
-
-            <!-- Paleta oficial IBEGA DEVELOPMENT -->
-            <Color x:Key="IbegaRedColor">#D01010</Color>
-            <Color x:Key="IbegaBlackColor">#000000</Color>
-            <Color x:Key="IbegaWhiteColor">#FFFFFF</Color>
-            <Color x:Key="IbegaRedDarkColor">#A00C0C</Color>
-            <Color x:Key="IbegaRedHoverColor">#E03A3A</Color>
-
-            <SolidColorBrush x:Key="IbegaRedBrush" Color="#D01010" />
-            <SolidColorBrush x:Key="IbegaBlackBrush" Color="#000000" />
-            <SolidColorBrush x:Key="IbegaWhiteBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="IbegaMutedBrush" Color="#B3FFFFFF" />
-            <SolidColorBrush x:Key="IbegaStrokeBrush" Color="#33FFFFFF" />
-
-            <Color x:Key="SystemAccentColor">#D01010</Color>
-            <Color x:Key="SystemAccentColorLight1">#E03A3A</Color>
-            <Color x:Key="SystemAccentColorLight2">#F05C5C</Color>
-            <Color x:Key="SystemAccentColorLight3">#F8A0A0</Color>
-            <Color x:Key="SystemAccentColorDark1">#A00C0C</Color>
-            <Color x:Key="SystemAccentColorDark2">#780808</Color>
-            <Color x:Key="SystemAccentColorDark3">#500505</Color>
-
-            <SolidColorBrush x:Key="SystemAccentColorBrush" Color="#D01010" />
-            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#D01010" />
-            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E03A3A" />
-            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#A00C0C" />
-            <SolidColorBrush x:Key="ApplicationPageBackgroundThemeBrush" Color="#000000" />
-            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#000000" />
-            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#000000" />
-            <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#000000" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

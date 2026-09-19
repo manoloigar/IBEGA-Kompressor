@@ -1,10 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Infrastructure;
 using System.IO;
+using Windows.UI;
 
 namespace IBEGA.Kompressor.App;
 
@@ -21,6 +24,7 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        ApplyIbegaBrand();
 
         _host = Host.CreateDefaultBuilder()
             .ConfigureServices((_, services) =>
@@ -73,5 +77,36 @@ public partial class App : Application
     public static T GetService<T>() where T : class
     {
         return Services.GetRequiredService<T>();
+    }
+
+    public static BitmapImage LoadBrandImage(string fileName)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
+        return new BitmapImage(new Uri(path, UriKind.Absolute));
+    }
+
+    private void ApplyIbegaBrand()
+    {
+        var red = Color.FromArgb(255, 0xD0, 0x10, 0x10);
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var redHover = Color.FromArgb(255, 0xE0, 0x3A, 0x3A);
+        var redDark = Color.FromArgb(255, 0xA0, 0x0C, 0x0C);
+
+        Resources["SystemAccentColor"] = red;
+        Resources["SystemAccentColorLight1"] = redHover;
+        Resources["SystemAccentColorLight2"] = redHover;
+        Resources["SystemAccentColorLight3"] = redHover;
+        Resources["SystemAccentColorDark1"] = redDark;
+        Resources["SystemAccentColorDark2"] = redDark;
+        Resources["SystemAccentColorDark3"] = redDark;
+        Resources["AccentFillColorDefaultBrush"] = new SolidColorBrush(red);
+        Resources["AccentFillColorSecondaryBrush"] = new SolidColorBrush(redHover);
+        Resources["AccentFillColorTertiaryBrush"] = new SolidColorBrush(redDark);
+        Resources["ApplicationPageBackgroundThemeBrush"] = new SolidColorBrush(black);
+        Resources["SolidBackgroundFillColorBaseBrush"] = new SolidColorBrush(black);
+        Resources["LayerFillColorDefaultBrush"] = new SolidColorBrush(black);
+        Resources["NavigationViewDefaultPaneBackground"] = new SolidColorBrush(black);
+        Resources["NavigationViewExpandedPaneBackground"] = new SolidColorBrush(black);
+        Resources["NavigationViewContentBackground"] = new SolidColorBrush(black);
     }
 }

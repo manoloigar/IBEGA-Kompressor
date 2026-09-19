@@ -12,6 +12,7 @@ public sealed partial class MainWindow : Window
         Title = "IBEGA Kompressor";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        TitleLogo.Source = App.LoadBrandImage("ibega_lockup.png");
         ApplyIbegaTitleBar();
     }
 

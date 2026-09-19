@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="IBEGA Kompressor">
 
-    <Grid Background="{StaticResource IbegaBlackBrush}">
+    <Grid Background="#000000">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -12,7 +12,7 @@
 
         <Grid x:Name="AppTitleBar"
               Grid.Row="0"
-              Background="{StaticResource IbegaBlackBrush}">
+              Background="#000000">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="16" />
                 <ColumnDefinition Width="Auto" />
@@ -21,9 +21,9 @@
             <Rectangle Grid.ColumnSpan="3"
                        Height="2"
                        VerticalAlignment="Top"
-                       Fill="{StaticResource IbegaRedBrush}" />
-            <Image Grid.Column="1"
-                   Source="ms-appx:///Assets/ibega_lockup.png"
+                       Fill="#D01010" />
+            <Image x:Name="TitleLogo"
+                   Grid.Column="1"
                    Height="24"
                    Stretch="Uniform"
                    VerticalAlignment="Center"
@@ -41,22 +41,22 @@
                         OpenPaneLength="200"
                         IsPaneToggleButtonVisible="True"
                         PaneTitle="IBEGA DEVELOPMENT"
-                        Background="{StaticResource IbegaBlackBrush}"
+                        Background="#000000"
                         ItemInvoked="OnNavigationItemInvoked"
                         Loaded="OnNavigationLoaded">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Comprimir" Tag="compress">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8A5;" Foreground="{StaticResource IbegaRedBrush}" />
+                        <FontIcon Glyph="&#xE8A5;" Foreground="#D01010" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Ajustes" Tag="settings">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" Foreground="{StaticResource IbegaWhiteBrush}" />
+                        <FontIcon Glyph="&#xE713;" Foreground="#FFFFFF" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
-            <Frame x:Name="RootFrame" Background="{StaticResource IbegaBlackBrush}" />
+            <Frame x:Name="RootFrame" Background="#000000" />
         </NavigationView>
     </Grid>
 </Window>
