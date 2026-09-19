@@ -13,7 +13,8 @@ public sealed partial class MainWindow : Window
         StartupLog.Write("MainWindow InitializeComponent");
         Title = "IBEGA Kompressor";
         Activated += OnWindowActivated;
-        TryLoadTitleLogo();
+        TitleLogo.IsHitTestVisible = false;
+        FooterLogo.IsHitTestVisible = false;
         RootFrame.Loaded += OnRootFrameLoaded;
         StartupLog.Write("MainWindow ctor done");
     }
@@ -35,6 +36,7 @@ public sealed partial class MainWindow : Window
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
             ApplyIbegaTitleBar();
+            TryLoadBrandMarks();
         }
         catch (Exception ex)
         {
@@ -42,15 +44,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void TryLoadTitleLogo()
+    private void TryLoadBrandMarks()
     {
         try
         {
-            TitleLogo.Source = App.LoadBrandImage("ibega_lockup.png");
+            TitleLogo.Source = App.LoadBrandImage("ibega_stacked.png");
+            FooterLogo.Source = App.LoadBrandImage("ibega_lockup.png");
         }
         catch (Exception ex)
         {
-            StartupLog.Write(ex, "title logo");
+            StartupLog.Write(ex, "brand marks");
         }
     }
 

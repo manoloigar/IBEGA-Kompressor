@@ -5,19 +5,15 @@
     Background="#000000">
 
     <ScrollViewer>
-        <StackPanel Padding="28,20" Spacing="24" MaxWidth="640" HorizontalAlignment="Left">
-            <StackPanel Spacing="8">
-                <Image x:Name="BrandLogo"
-                       Height="56"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Left" />
+        <StackPanel Padding="24,12,28,12" Spacing="24" MaxWidth="640" HorizontalAlignment="Left">
+            <StackPanel Spacing="4">
                 <TextBlock Text="Ajustes"
-                           Style="{StaticResource TitleTextBlockStyle}"
+                           FontSize="20"
                            FontWeight="SemiBold"
                            Foreground="#FFFFFF" />
                 <TextBlock Text="Solo en este equipo. La clave AES no se guarda nunca."
                            Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="#B3B3B3" />
+                           Foreground="#808080" />
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -48,20 +44,6 @@
                           OffContent="No abrir la carpeta"
                           OnContent="Abrir la carpeta de destino"
                           Toggled="OnOpenFolderToggled" />
-
-            <StackPanel Spacing="8" Margin="0,12,0,0">
-                <Rectangle Height="2"
-                           Width="48"
-                           HorizontalAlignment="Left"
-                           Fill="#D01010" />
-                <Image x:Name="FooterLogo"
-                       Height="28"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Left" />
-                <TextBlock Text="Kompressor · privado · © IBEGA Development"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="#B3B3B3" />
-            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>

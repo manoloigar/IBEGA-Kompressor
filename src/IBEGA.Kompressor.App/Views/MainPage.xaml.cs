@@ -20,14 +20,6 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
-        try
-        {
-            BrandLogo.Source = App.LoadBrandImage("ibega_stacked.png");
-        }
-        catch (Exception ex)
-        {
-            StartupLog.Write(ex, "MainPage logo");
-        }
 
         _viewModel = App.GetService<MainViewModel>();
         _settingsService = App.GetService<ISettingsService>();

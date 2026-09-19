@@ -12,7 +12,7 @@
         <converters:StringToVisibilityConverter x:Key="StringToVisibilityConverter" />
     </Page.Resources>
 
-    <Grid Padding="28,20,28,20" RowSpacing="14" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+    <Grid Padding="24,12,28,12" RowSpacing="12" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -26,14 +26,14 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="8">
-                <Image x:Name="BrandLogo"
-                       Height="72"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Left" />
-                <TextBlock Text="Kompressor · local, sin nube. Los originales no se tocan."
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="Kompressor"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+                <TextBlock Text="Local, sin nube. Los originales no se tocan."
                            Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="#B3B3B3" />
+                           Foreground="#808080" />
             </StackPanel>
             <Button Grid.Column="1"
                     x:Name="SelectOutputButton"

@@ -13,15 +13,6 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
-        try
-        {
-            BrandLogo.Source = App.LoadBrandImage("ibega_stacked.png");
-            FooterLogo.Source = App.LoadBrandImage("ibega_lockup.png");
-        }
-        catch (Exception ex)
-        {
-            StartupLog.Write(ex, "SettingsPage logo");
-        }
         _viewModel = App.GetService<SettingsViewModel>();
         DataContext = _viewModel;
         _viewModel.ReloadFromSettings();
