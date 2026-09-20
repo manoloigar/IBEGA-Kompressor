@@ -49,6 +49,16 @@ En un PC con Smart App Control / WDAC el `.exe` unpackaged tiene que ir firmado.
 
 WinUI self-contained exige **x64** (no AnyCPU). Si Visual Studio dice Any CPU, cambia la plataforma a x64. En un PC ARM: `-p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64` (esa RID aún no está en el `.csproj`).
 
+## Instalador
+
+Publica Release x64 e Inno Setup (unpackaged, por usuario, sin MSIX):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\pack.ps1
+```
+
+El setup queda en `artifacts\installer\IBEGA-Kompressor-Setup-1.0.0.exe`. Instala en `%LocalAppData%\IBEGA Development\IBEGA Kompressor`, crea el acceso en Inicio y asocia `.ibk`. Hace falta Inno Setup 6 (`ISCC.exe`).
+
 ## Licencia
 
 Privado — © IBEGA Development

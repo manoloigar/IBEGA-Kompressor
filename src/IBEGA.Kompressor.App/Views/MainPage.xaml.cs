@@ -40,6 +40,19 @@ public sealed partial class MainPage : Page
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
         UpdateButtonStates();
+        _ = TryOpenPendingIbkAsync();
+    }
+
+    private async Task TryOpenPendingIbkAsync()
+    {
+        var path = App.TakePendingIbkPath();
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        _viewModel.Password = ProtectPasswordBox.Password;
+        await _viewModel.ExtractArchiveAsync(path);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)

@@ -21,6 +21,8 @@ public partial class App : Application
 
     public static IServiceProvider Services { get; private set; } = null!;
 
+    public static string? PendingIbkPath { get; private set; }
+
     public App()
     {
         StartupLog.Write("App constructor");
@@ -55,6 +57,7 @@ public partial class App : Application
         StartupLog.Write("OnLaunched");
         try
         {
+            CaptureLaunchIbk();
             var settingsService = Services.GetRequiredService<ISettingsService>();
             await settingsService.LoadAsync();
 
@@ -82,6 +85,31 @@ public partial class App : Application
             catch
             {
                 // Last-resort: do not rethrow from the crash logger.
+            }
+        }
+    }
+
+    public static string? TakePendingIbkPath()
+    {
+        var path = PendingIbkPath;
+        PendingIbkPath = null;
+        return path;
+    }
+
+    private static void CaptureLaunchIbk()
+    {
+        foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+        {
+            if (arg.StartsWith("-", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (File.Exists(arg) && arg.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase))
+            {
+                PendingIbkPath = Path.GetFullPath(arg);
+                StartupLog.Write("launch ibk " + PendingIbkPath);
+                return;
             }
         }
     }

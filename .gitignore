@@ -66,3 +66,6 @@ $RECYCLE.BIN/
 
 ## Temp files created by IBEGA Kompressor
 .ibega-temp/
+
+## Publish / installer output
+artifacts/
