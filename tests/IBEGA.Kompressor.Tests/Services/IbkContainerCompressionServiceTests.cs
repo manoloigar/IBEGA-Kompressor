@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Infrastructure.Services;
 
@@ -99,12 +100,32 @@ public sealed class IbkContainerCompressionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(90, 3)]
-    [InlineData(55, 12)]
-    [InlineData(10, 19)]
+    [InlineData(90, 6)]
+    [InlineData(55, 15)]
+    [InlineData(10, 22)]
     public void MapQualityToZstdLevel_MatchesPowerProfiles(int quality, int expectedLevel)
     {
         Assert.Equal(expectedLevel, IbkContainerCompressionService.MapQualityToZstdLevel(quality));
+    }
+
+    [Fact]
+    public async Task Compress_IncompressibleBytes_DoesNotKeepALargerFile()
+    {
+        var input = Path.Combine(_testDir, "random.bin");
+        var output = Path.Combine(_testDir, "random.ibk");
+        await File.WriteAllBytesAsync(input, RandomNumberGenerator.GetBytes(256 * 1024));
+
+        var result = await _service.CompressAsync([input], output, CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        if (result.WasSkipped)
+        {
+            Assert.False(File.Exists(output));
+            Assert.Contains("Sin reducción", result.ErrorMessage);
+            return;
+        }
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(new FileInfo(output).Length < result.OriginalSizeBytes);
     }
 
     [Fact]

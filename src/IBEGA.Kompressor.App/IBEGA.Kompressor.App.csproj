@@ -52,6 +52,9 @@
     <Content Include="Assets\ibega_mark.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Assets\kompressor.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <Target Name="SignUnpackagedHostIfLocalCertPresent" AfterTargets="Build">

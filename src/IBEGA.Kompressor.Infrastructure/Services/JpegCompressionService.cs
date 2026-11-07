@@ -32,6 +32,13 @@ public sealed class JpegCompressionService : ICompressionService
 
         var inputPath = inputPaths[0];
         var inputInfo = new FileInfo(inputPath);
+        const long memorySafeBytes = 48L * 1024 * 1024;
+        if (inputInfo.Length > memorySafeBytes)
+        {
+            return CompressionResult.Failure(
+                "El JPEG supera 48 MB; reencodarlo en memoria no es fiable. Se intenta .ibk.",
+                inputInfo.Length);
+        }
 
         try
         {

@@ -20,6 +20,7 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
+        Wordmark.Source = App.LoadBrandImage("kompressor.png");
 
         _viewModel = App.GetService<MainViewModel>();
         _settingsService = App.GetService<ISettingsService>();

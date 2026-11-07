@@ -26,6 +26,7 @@
                    Grid.Column="1"
                    Height="36"
                    Stretch="Uniform"
+                   UseLayoutRounding="True"
                    VerticalAlignment="Center"
                    HorizontalAlignment="Left"
                    Margin="0,8,0,0" />
@@ -77,8 +78,9 @@
                            VerticalAlignment="Center"
                            Margin="0,0,10,0" />
                 <Image x:Name="FooterLogo"
-                       Height="18"
+                       Height="22"
                        Stretch="Uniform"
+                       UseLayoutRounding="True"
                        VerticalAlignment="Center" />
             </StackPanel>
         </Grid>

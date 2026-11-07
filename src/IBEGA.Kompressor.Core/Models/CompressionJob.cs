@@ -79,7 +79,9 @@ public sealed class CompressionJob : INotifyPropertyChanged
             {
                 CompressionJobStatus.Completed when CompressedSizeBytes > 0 && OriginalSizeBytes > 0
                     => $"{Math.Round((1.0 - (double)CompressedSizeBytes / OriginalSizeBytes) * 100, 0)}% menos · {FormatBytes(CompressedSizeBytes)}",
-                CompressionJobStatus.Skipped => "Sin ahorro; se conservó el original",
+                CompressionJobStatus.Skipped => string.IsNullOrWhiteSpace(ErrorMessage)
+                    ? "Sin ahorro; se conservó el original"
+                    : ErrorMessage,
                 CompressionJobStatus.Failed => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : ErrorMessage,
                 CompressionJobStatus.Cancelled => "Cancelado",
                 CompressionJobStatus.Compressing => "Comprimiendo…",

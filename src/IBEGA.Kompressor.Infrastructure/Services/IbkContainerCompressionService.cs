@@ -84,6 +84,13 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             progress?.Report(new CompressionProgress("Completado", 1.0, 1.0, totalFiles, totalFiles));
             sw.Stop();
             var outputInfo = new FileInfo(outputPath);
+            if (outputInfo.Length >= totalBytes)
+            {
+                TryDelete(outputPath);
+                return CompressionResult.Skipped(
+                    $"Sin reducción: {FormatBytes(totalBytes)} no bajó (intento {FormatBytes(outputInfo.Length)}). El archivo ya está comprimido; el original no se tocó.",
+                    totalBytes);
+            }
 
             return CompressionResult.Successful(
                 outputPath,
@@ -233,10 +240,10 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
 
     public static int MapQualityToZstdLevel(int quality) => quality switch
     {
-        >= 80 => 3,
-        >= 50 => 12,
-        >= 30 => 15,
-        _ => 19
+        >= 80 => 6,
+        >= 50 => 15,
+        >= 30 => 19,
+        _ => 22
     };
 
     private static List<(string FilePath, string EntryName, long Length)> CollectFiles(IReadOnlyList<string> inputPaths)
@@ -353,6 +360,21 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             var overall = totalBytes > 0 ? 0.05 + (0.80 * bytesProcessed / totalBytes) : 0.85;
             progress?.Report(new CompressionProgress(file.EntryName, 1.0, overall, processedCount, totalFiles));
         }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        var abs = Math.Abs(bytes);
+        string[] suffixes = ["B", "KB", "MB", "GB"];
+        var order = 0;
+        double size = abs;
+        while (size >= 1024 && order < suffixes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+
+        return $"{size:0.##} {suffixes[order]}";
     }
 
     private static void TryDelete(string path)

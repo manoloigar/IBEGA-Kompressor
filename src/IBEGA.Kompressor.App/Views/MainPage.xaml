@@ -26,11 +26,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="Kompressor"
-                           FontSize="20"
-                           FontWeight="SemiBold"
-                           Foreground="#FFFFFF" />
+            <StackPanel Spacing="4" VerticalAlignment="Center">
+                <Image x:Name="Wordmark"
+                       Height="34"
+                       Stretch="Uniform"
+                       HorizontalAlignment="Left"
+                       UseLayoutRounding="True" />
                 <TextBlock Text="Local, sin nube. Los originales no se tocan."
                            Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="#808080" />
