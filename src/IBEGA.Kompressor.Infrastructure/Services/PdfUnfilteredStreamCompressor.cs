@@ -5,8 +5,8 @@ using System.Text;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Recomprime streams de PDF clásicos (xref de tabla): Flate si no hay /Filter
-/// y JPEG si el filtro es DCTDecode. No toca object streams.
+/// Recomprime streams de un PDF: abre object streams, aplica Flate a streams
+/// sin filtro y vuelve a codificar JPEG (DCTDecode y fotos en Flate).
 /// </summary>
 internal static class PdfUnfilteredStreamCompressor
 {
@@ -33,30 +33,33 @@ internal static class PdfUnfilteredStreamCompressor
                 return false;
             }
 
-            if (Contains(source, "/Type /ObjStm"u8) || Contains(source, "/Type/ObjStm"u8)
-                || Contains(source, "/Type /XRef"u8) || Contains(source, "/Type/XRef"u8))
-            {
-                return false;
-            }
-
             if (!TryGetRootReference(source, out var rootObjectNumber))
             {
                 return false;
             }
 
-            var objects = new SortedDictionary<int, byte[]>();
+            var rawObjects = new SortedDictionary<int, byte[]>();
             var cursor = 0;
             while (TryFindNextObject(source, cursor, out var objectNumber, out var objStart, out var objEnd))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var original = source.AsSpan(objStart, objEnd - objStart).ToArray();
-                objects[objectNumber] = await RecompressObjectAsync(
+                rawObjects[objectNumber] = source.AsSpan(objStart, objEnd - objStart).ToArray();
+                cursor = objEnd;
+            }
+
+            rawObjects = ExpandObjectStreams(rawObjects);
+
+            var objects = new SortedDictionary<int, byte[]>();
+            foreach (var (number, original) in rawObjects)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                objects[number] = await RecompressObjectAsync(
                         original,
+                        rawObjects,
                         quality,
                         jpegRecompress,
                         cancellationToken)
                     .ConfigureAwait(false);
-                cursor = objEnd;
             }
 
             if (objects.Count == 0 || !objects.ContainsKey(rootObjectNumber))
@@ -81,32 +84,50 @@ internal static class PdfUnfilteredStreamCompressor
 
     private static async Task<byte[]> RecompressObjectAsync(
         byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
         int quality,
         Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
         CancellationToken cancellationToken)
     {
-        if (TryRecompressUnfiltered(original, out var flate))
+        if (TryRecompressUnfiltered(original, objects, out var flate))
         {
             return flate;
         }
 
         if (jpegRecompress != null)
         {
-            var jpeg = await TryRecompressDctAsync(original, quality, jpegRecompress, cancellationToken)
+            var jpeg = await TryRecompressDctAsync(original, objects, quality, jpegRecompress, cancellationToken)
                 .ConfigureAwait(false);
             if (jpeg != null)
             {
                 return jpeg;
+            }
+
+            if (quality <= 60)
+            {
+                var fromFlate = await TryRecompressFlateImageAsync(
+                        original,
+                        objects,
+                        quality,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (fromFlate != null)
+                {
+                    return fromFlate;
+                }
             }
         }
 
         return original;
     }
 
-    private static bool TryRecompressUnfiltered(ReadOnlySpan<byte> original, out byte[] recompressed)
+    private static bool TryRecompressUnfiltered(
+        ReadOnlySpan<byte> original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        out byte[] recompressed)
     {
         recompressed = [];
-        if (!TryGetStreamPayload(original, out var dict, out var raw))
+        if (!TryGetStreamPayload(original, objects, out var dict, out var raw))
         {
             return false;
         }
@@ -136,11 +157,12 @@ internal static class PdfUnfilteredStreamCompressor
 
     private static async Task<byte[]?> TryRecompressDctAsync(
         byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
         int quality,
         Func<byte[], int, CancellationToken, Task<byte[]?>> jpegRecompress,
         CancellationToken cancellationToken)
     {
-        if (!TryGetStreamPayload(original, out var dict, out var raw))
+        if (!TryGetStreamPayload(original, objects, out var dict, out var raw))
         {
             return null;
         }
@@ -151,16 +173,134 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var header = Encoding.ASCII.GetString(dict);
-        var recompressedJpeg = await jpegRecompress(raw, quality, cancellationToken).ConfigureAwait(false);
-        if (recompressedJpeg == null || recompressedJpeg.Length >= raw.Length)
+        foreach (var attempt in QualityAttempts(quality))
+        {
+            var recompressedJpeg = await jpegRecompress(raw, attempt, cancellationToken).ConfigureAwait(false);
+            if (recompressedJpeg != null && recompressedJpeg.Length < raw.Length)
+            {
+                return BuildStreamObject(ReplaceLength(header, recompressedJpeg.Length), recompressedJpeg);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<byte[]?> TryRecompressFlateImageAsync(
+        byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        int quality,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetStreamPayload(original, objects, out var dict, out var raw))
         {
             return null;
         }
 
-        return BuildStreamObject(ReplaceLength(header, recompressedJpeg.Length), recompressedJpeg);
+        if (!Contains(dict, "/Subtype"u8) || !Contains(dict, "/Image"u8) || !Contains(dict, "/FlateDecode"u8))
+        {
+            return null;
+        }
+
+        if (Contains(dict, "/DecodeParms"u8) || Contains(dict, "/Predictor"u8))
+        {
+            return null;
+        }
+
+        var header = Encoding.ASCII.GetString(dict);
+        if (!TryGetIntEntry(header, "/Width", out var width) || !TryGetIntEntry(header, "/Height", out var height))
+        {
+            return null;
+        }
+
+        if (!TryGetIntEntry(header, "/BitsPerComponent", out var bits) || bits != 8)
+        {
+            return null;
+        }
+
+        var components = header.Contains("/DeviceGray", StringComparison.Ordinal) ? 1
+            : header.Contains("/DeviceRGB", StringComparison.Ordinal) ? 3
+            : 0;
+        if (components == 0)
+        {
+            return null;
+        }
+
+        byte[] pixels;
+        try
+        {
+            using var input = new MemoryStream(raw);
+            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+            using var inflated = new MemoryStream();
+            zlib.CopyTo(inflated);
+            pixels = inflated.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (pixels.Length != width * height * components)
+        {
+            return null;
+        }
+
+        var bgra = new byte[width * height * 4];
+        if (components == 1)
+        {
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                var value = pixels[i];
+                var o = i * 4;
+                bgra[o] = value;
+                bgra[o + 1] = value;
+                bgra[o + 2] = value;
+                bgra[o + 3] = 255;
+            }
+        }
+        else
+        {
+            for (var i = 0; i < width * height; i++)
+            {
+                var s = i * 3;
+                var o = i * 4;
+                bgra[o] = pixels[s + 2];
+                bgra[o + 1] = pixels[s + 1];
+                bgra[o + 2] = pixels[s];
+                bgra[o + 3] = 255;
+            }
+        }
+
+        var attempt = Math.Min(quality, 40);
+        var jpeg = await WinRtJpegBytesRecompressor.EncodeBgraAsync(bgra, width, height, attempt, cancellationToken)
+            .ConfigureAwait(false);
+        if (jpeg == null || jpeg.Length >= raw.Length)
+        {
+            return null;
+        }
+
+        header = header.Replace("/FlateDecode", "/DCTDecode", StringComparison.Ordinal);
+        return BuildStreamObject(ReplaceLength(header, jpeg.Length), jpeg);
     }
 
-    private static bool TryGetStreamPayload(ReadOnlySpan<byte> original, out ReadOnlySpan<byte> dict, out byte[] raw)
+    private static IEnumerable<int> QualityAttempts(int quality)
+    {
+        yield return Math.Clamp(quality, 1, 100);
+        if (quality > 40)
+        {
+            yield return 40;
+        }
+
+        if (quality > 22)
+        {
+            yield return 22;
+        }
+    }
+
+    private static bool TryGetStreamPayload(
+        ReadOnlySpan<byte> original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        out ReadOnlySpan<byte> dict,
+        out byte[] raw)
     {
         dict = [];
         raw = [];
@@ -171,12 +311,7 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         dict = original[..streamKeyword];
-        if (!Contains(dict, "/Length"u8) || TryGetIndirectLength(dict))
-        {
-            return false;
-        }
-
-        if (!TryGetDirectLength(dict, out var length) || length <= 0)
+        if (!Contains(dict, "/Length"u8) || !TryResolveLength(dict, objects, out var length) || length <= 0)
         {
             return false;
         }
@@ -345,24 +480,250 @@ internal static class PdfUnfilteredStreamCompressor
 
     private static bool TryGetRootReference(byte[] source, out int root)
     {
-        root = 1;
-        var trailer = IndexOf(source, "trailer"u8.ToArray(), 0);
-        if (trailer < 0)
+        root = 0;
+        var marker = "/Root"u8.ToArray();
+        var at = 0;
+        var found = false;
+        while (true)
+        {
+            var idx = IndexOf(source, marker, at);
+            if (idx < 0)
+            {
+                break;
+            }
+
+            var slice = Encoding.ASCII.GetString(source, idx, Math.Min(40, source.Length - idx));
+            var rest = slice["/Root".Length..].TrimStart();
+            var token = rest.Split([' ', '\r', '\n', '/'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (int.TryParse(token, out var number))
+            {
+                root = number;
+                found = true;
+            }
+
+            at = idx + marker.Length;
+        }
+
+        return found;
+    }
+
+    private static bool TryResolveLength(
+        ReadOnlySpan<byte> dict,
+        IReadOnlyDictionary<int, byte[]> objects,
+        out int length)
+    {
+        if (TryGetDirectLength(dict, out length))
         {
             return true;
         }
 
-        var slice = Encoding.ASCII.GetString(source, trailer, Math.Min(400, source.Length - trailer));
-        var marker = "/Root";
-        var at = slice.IndexOf(marker, StringComparison.Ordinal);
+        var text = Encoding.ASCII.GetString(dict);
+        var at = text.IndexOf("/Length", StringComparison.Ordinal);
         if (at < 0)
         {
-            return true;
+            return false;
         }
 
-        var rest = slice[(at + marker.Length)..].TrimStart();
-        var token = rest.Split(' ', 2)[0];
-        return int.TryParse(token, out root);
+        var rest = text[(at + "/Length".Length)..].TrimStart();
+        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith('R', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!int.TryParse(parts[0], out var objectNumber) || !objects.TryGetValue(objectNumber, out var body))
+        {
+            return false;
+        }
+
+        return TryReadIntegerObject(body, out length);
+    }
+
+    private static bool TryReadIntegerObject(byte[] body, out int value)
+    {
+        value = 0;
+        var text = Encoding.ASCII.GetString(body);
+        var obj = text.IndexOf("obj", StringComparison.Ordinal);
+        if (obj < 0)
+        {
+            return false;
+        }
+
+        var rest = text[(obj + 3)..];
+        var end = rest.IndexOf("endobj", StringComparison.Ordinal);
+        if (end >= 0)
+        {
+            rest = rest[..end];
+        }
+
+        var token = rest.Trim().Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return int.TryParse(token, out value);
+    }
+
+    private static bool TryGetIntEntry(string dict, string key, out int value)
+    {
+        value = 0;
+        var at = 0;
+        while (at < dict.Length)
+        {
+            var found = dict.IndexOf(key, at, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return false;
+            }
+
+            var after = found + key.Length;
+            if (after < dict.Length && char.IsLetter(dict[after]))
+            {
+                at = after;
+                continue;
+            }
+
+            var rest = dict[after..].TrimStart();
+            var token = rest.Split([' ', '\r', '\n', '/', '>'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            return int.TryParse(token, out value);
+        }
+
+        return false;
+    }
+
+    private static SortedDictionary<int, byte[]> ExpandObjectStreams(SortedDictionary<int, byte[]> objects)
+    {
+        var expanded = new SortedDictionary<int, byte[]>(objects);
+        foreach (var (_, original) in objects)
+        {
+            if (!TryExpandObjectStream(original, objects, out var children))
+            {
+                continue;
+            }
+
+            foreach (var (childNumber, childBody) in children)
+            {
+                if (!expanded.ContainsKey(childNumber))
+                {
+                    expanded[childNumber] = childBody;
+                }
+            }
+
+            expanded.Remove(number);
+        }
+
+        return expanded;
+    }
+
+    private static bool TryExpandObjectStream(
+        byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        out List<(int Number, byte[] Body)> children)
+    {
+        children = [];
+        if (!TryGetStreamPayload(original, objects, out var dict, out var raw))
+        {
+            return false;
+        }
+
+        if (!Contains(dict, "/ObjStm"u8))
+        {
+            return false;
+        }
+
+        var header = Encoding.ASCII.GetString(dict);
+        if (!TryGetIntEntry(header, "/N", out var count) || count <= 0 || count > 200_000)
+        {
+            return false;
+        }
+
+        if (!TryGetIntEntry(header, "/First", out var first) || first < 0)
+        {
+            return false;
+        }
+
+        var inflated = raw;
+        if (Contains(dict, "/FlateDecode"u8) && !TryInflate(raw, out inflated))
+        {
+            return false;
+        }
+
+        if (first > inflated.Length)
+        {
+            return false;
+        }
+
+        var index = Encoding.ASCII.GetString(inflated, 0, first)
+            .Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (index.Length < count * 2)
+        {
+            return false;
+        }
+
+        var entries = new (int Number, int Offset)[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!int.TryParse(index[i * 2], out var childNumber)
+                || !int.TryParse(index[(i * 2) + 1], out var offset))
+            {
+                return false;
+            }
+
+            entries[i] = (childNumber, offset);
+        }
+
+        var order = entries
+            .Select((entry, position) => (entry.Number, entry.Offset, Position: position))
+            .OrderBy(entry => entry.Offset)
+            .ToArray();
+        var bodies = new byte[count][];
+        for (var i = 0; i < order.Length; i++)
+        {
+            var start = first + order[i].Offset;
+            var end = i + 1 < order.Length ? first + order[i + 1].Offset : inflated.Length;
+            if (start < first || end > inflated.Length || end < start)
+            {
+                return false;
+            }
+
+            bodies[order[i].Position] = inflated[start..end];
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var body = bodies[i];
+            if (body == null || entries[i].Number <= 0)
+            {
+                return false;
+            }
+
+            using var wrapped = new MemoryStream();
+            wrapped.Write(Encoding.ASCII.GetBytes($"{entries[i].Number} 0 obj\n"));
+            wrapped.Write(body);
+            if (body.Length == 0 || body[^1] != (byte)'\n')
+            {
+                wrapped.Write("\n"u8);
+            }
+
+            wrapped.Write("endobj\n"u8);
+            children.Add((entries[i].Number, wrapped.ToArray()));
+        }
+
+        return children.Count == count;
+    }
+
+    private static bool TryInflate(byte[] raw, out byte[] inflated)
+    {
+        try
+        {
+            using var input = new MemoryStream(raw);
+            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            zlib.CopyTo(output);
+            inflated = output.ToArray();
+            return inflated.Length > 0;
+        }
+        catch
+        {
+            inflated = [];
+            return false;
+        }
     }
 
     private static bool TryGetDirectLength(ReadOnlySpan<byte> dict, out int length)
@@ -377,22 +738,13 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var rest = text[(at + marker.Length)..].TrimStart();
-        var token = rest.Split([' ', '\r', '\n', '/', '>'], 2)[0];
-        return int.TryParse(token, out length);
-    }
-
-    private static bool TryGetIndirectLength(ReadOnlySpan<byte> dict)
-    {
-        var text = Encoding.ASCII.GetString(dict);
-        var at = text.IndexOf("/Length", StringComparison.Ordinal);
-        if (at < 0)
+        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || !int.TryParse(parts[0], out length))
         {
             return false;
         }
 
-        var rest = text[(at + 7)..].TrimStart();
-        var parts = rest.Split([' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 3 && parts[1] == "0" && parts[2].StartsWith('R');
+        return parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith('R');
     }
 
     private static string ReplaceLength(string dict, int newLength)
@@ -407,6 +759,18 @@ internal static class PdfUnfilteredStreamCompressor
         while (valueStart < dict.Length && char.IsWhiteSpace(dict[valueStart])) valueStart++;
         var valueEnd = valueStart;
         while (valueEnd < dict.Length && char.IsDigit(dict[valueEnd])) valueEnd++;
+        var after = valueEnd;
+        while (after < dict.Length && char.IsWhiteSpace(dict[after])) after++;
+        if (after < dict.Length && dict[after] == '0')
+        {
+            var reference = after + 1;
+            while (reference < dict.Length && char.IsWhiteSpace(dict[reference])) reference++;
+            if (reference < dict.Length && dict[reference] == 'R')
+            {
+                valueEnd = reference + 1;
+            }
+        }
+
         return dict[..valueStart] + newLength.ToString(CultureInfo.InvariantCulture) + dict[valueEnd..];
     }
 

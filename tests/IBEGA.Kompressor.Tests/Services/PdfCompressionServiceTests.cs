@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
@@ -78,6 +79,50 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.True(
             result.CompressedSizeBytes < result.OriginalSizeBytes,
             $"Se esperaba reducir el JPEG embebido, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
+        var header = new byte[4];
+        await using var stream = File.OpenRead(output);
+        _ = await stream.ReadAsync(header);
+        Assert.Equal("%PDF"u8.ToArray(), header);
+    }
+
+    [Fact]
+    public async Task CompressAsync_JpegInsideObjectStream_ReducesSize()
+    {
+        var jpegPath = await CreateJpegAsync("inside.jpg", 280, 200);
+        var jpeg = await File.ReadAllBytesAsync(jpegPath);
+        var input = Path.Combine(_testDir, "objstm.pdf");
+        WritePdfWithJpegInObjectStream(input, jpeg, 280, 200);
+        var output = Path.Combine(_testDir, "objstm-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Balanced));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var header = new byte[4];
+        await using var stream = File.OpenRead(output);
+        _ = await stream.ReadAsync(header);
+        Assert.Equal("%PDF"u8.ToArray(), header);
+    }
+
+    [Fact]
+    public async Task CompressAsync_ModernPdfWithXRefAndJpeg_StillReducesSize()
+    {
+        var jpegPath = await CreateJpegAsync("scan.jpg", 320, 240);
+        var jpeg = await File.ReadAllBytesAsync(jpegPath);
+        var input = Path.Combine(_testDir, "modern.pdf");
+        WritePdfWithJpegAndXRefMarker(input, jpeg, 320, 240);
+        var output = Path.Combine(_testDir, "modern-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Balanced));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
         var header = new byte[4];
         await using var stream = File.OpenRead(output);
         _ = await stream.ReadAsync(header);
@@ -205,6 +250,130 @@ public sealed class PdfCompressionServiceTests : IDisposable
 
         AddText(xref.ToString());
         AddText($"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
+
+        using var output = File.Create(path);
+        foreach (var part in parts)
+        {
+            output.Write(part);
+        }
+    }
+
+    private static void WritePdfWithJpegAndXRefMarker(string path, byte[] jpeg, int width, int height)
+    {
+        var content = $"q {width} 0 0 {height} 0 0 cm /Im0 Do Q\n";
+        var parts = new List<byte[]>();
+        var offsets = new List<long>();
+        long cursor = 0;
+
+        void Add(byte[] bytes)
+        {
+            parts.Add(bytes);
+            cursor += bytes.Length;
+        }
+
+        void AddText(string text) => Add(Encoding.ASCII.GetBytes(text));
+
+        AddText("%PDF-1.5\n");
+        offsets.Add(cursor);
+        AddText("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText("6 0 obj\n");
+        AddText(jpeg.Length.ToString());
+        AddText("\nendobj\n");
+        offsets.Add(cursor);
+        AddText($"4 0 obj\n<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length 6 0 R >>\nstream\n");
+        Add(jpeg);
+        AddText("\nendstream\nendobj\n");
+        offsets.Add(cursor);
+        AddText($"5 0 obj\n<< /Length {content.Length} >>\nstream\n{content}endstream\nendobj\n");
+        offsets.Add(cursor);
+        AddText("7 0 obj\n<< /Type /XRef /Size 8 >>\nendobj\n");
+
+        var xrefPos = cursor;
+        var xref = new StringBuilder();
+        xref.Append("xref\n0 8\n");
+        xref.Append("0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            xref.Append($"{offset:D10} 00000 n \n");
+        }
+
+        AddText(xref.ToString());
+        AddText($"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
+
+        using var output = File.Create(path);
+        foreach (var part in parts)
+        {
+            output.Write(part);
+        }
+    }
+
+    private static void WritePdfWithJpegInObjectStream(string path, byte[] jpeg, int width, int height)
+    {
+        var image = Encoding.ASCII.GetBytes(
+            $"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {jpeg.Length} >>\nstream\n");
+        var imageEnd = Encoding.ASCII.GetBytes("\nendstream\n");
+        var indexText = Encoding.ASCII.GetBytes("5 0\n");
+        var payload = new byte[indexText.Length + image.Length + jpeg.Length + imageEnd.Length];
+        Buffer.BlockCopy(indexText, 0, payload, 0, indexText.Length);
+        Buffer.BlockCopy(image, 0, payload, indexText.Length, image.Length);
+        Buffer.BlockCopy(jpeg, 0, payload, indexText.Length + image.Length, jpeg.Length);
+        Buffer.BlockCopy(imageEnd, 0, payload, indexText.Length + image.Length + jpeg.Length, imageEnd.Length);
+
+        byte[] flate;
+        using (var packed = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                zlib.Write(payload);
+            }
+
+            flate = packed.ToArray();
+        }
+
+        var content = $"q {width} 0 0 {height} 0 0 cm /Im0 Do Q\n";
+        var parts = new List<byte[]>();
+        var offsets = new List<long>();
+        long cursor = 0;
+
+        void Add(byte[] bytes)
+        {
+            parts.Add(bytes);
+            cursor += bytes.Length;
+        }
+
+        void AddText(string text) => Add(Encoding.ASCII.GetBytes(text));
+
+        AddText("%PDF-1.5\n");
+        offsets.Add(cursor);
+        AddText("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 6 0 R >>\nendobj\n");
+        offsets.Add(cursor);
+        AddText($"4 0 obj\n<< /Type /ObjStm /N 1 /First {indexText.Length} /Filter /FlateDecode /Length {flate.Length} >>\nstream\n");
+        Add(flate);
+        AddText("\nendstream\nendobj\n");
+        offsets.Add(cursor);
+        AddText($"6 0 obj\n<< /Length {content.Length} >>\nstream\n{content}endstream\nendobj\n");
+
+        var xrefPos = cursor;
+        var xref = new StringBuilder();
+        xref.Append("xref\n0 7\n");
+        xref.Append("0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            xref.Append($"{offset:D10} 00000 n \n");
+        }
+
+        xref.Append("0000000000 65535 f \n");
+        AddText(xref.ToString());
+        AddText($"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
 
         using var output = File.Create(path);
         foreach (var part in parts)
