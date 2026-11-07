@@ -1,3 +1,4 @@
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.UI;
@@ -12,11 +13,28 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         StartupLog.Write("MainWindow InitializeComponent");
         Title = "IBEGA Kompressor";
+        TrySetWindowIcon();
         Activated += OnWindowActivated;
         TitleLogo.IsHitTestVisible = false;
         FooterLogo.IsHitTestVisible = false;
         RootFrame.Loaded += OnRootFrameLoaded;
         StartupLog.Write("MainWindow ctor done");
+    }
+
+    private void TrySetWindowIcon()
+    {
+        try
+        {
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+            if (File.Exists(iconPath))
+            {
+                AppWindow.SetIcon(iconPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "window icon");
+        }
     }
 
     private void OnRootFrameLoaded(object sender, RoutedEventArgs e)
