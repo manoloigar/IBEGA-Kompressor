@@ -13,6 +13,7 @@
   <ItemGroup>
     <PackageReference Include="ZstdSharp.Port" Version="0.8.6" />
     <PackageReference Include="PDFsharp" Version="6.2.1" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
   </ItemGroup>
 
   <ItemGroup>
