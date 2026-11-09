@@ -526,7 +526,7 @@ internal static class PdfUnfilteredStreamCompressor
 
         var rest = text[(at + "/Length".Length)..].TrimStart();
         var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith('R', StringComparison.Ordinal))
+        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith("R", StringComparison.Ordinal))
         {
             return false;
         }
@@ -590,7 +590,7 @@ internal static class PdfUnfilteredStreamCompressor
     private static SortedDictionary<int, byte[]> ExpandObjectStreams(SortedDictionary<int, byte[]> objects)
     {
         var expanded = new SortedDictionary<int, byte[]>(objects);
-        foreach (var (_, original) in objects)
+        foreach (var (number, original) in objects)
         {
             if (!TryExpandObjectStream(original, objects, out var children))
             {
