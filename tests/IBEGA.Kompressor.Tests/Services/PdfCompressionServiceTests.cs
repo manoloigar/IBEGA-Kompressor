@@ -145,6 +145,51 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.False(File.Exists(output));
     }
 
+    [Fact]
+    public async Task CompressAsync_NestedDictionary_KeepsInnerDictionary()
+    {
+        var input = Path.Combine(_testDir, "nested.pdf");
+        var payload = Encoding.ASCII.GetBytes(new string('Q', 4000));
+        WriteStreamPdf(
+            input,
+            payload,
+            "<< /DecodeParms << /Columns 4 >> /Length " + payload.Length + " >>");
+        var output = Path.Combine(_testDir, "nested-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.DoesNotContain("/DecodeParms << /Columns 4 /Filter", rewritten);
+        Assert.Contains("/DecodeParms << /Columns 4 >>", rewritten);
+    }
+
+    [Fact]
+    public async Task CompressAsync_IndirectLengthAndEndObjInsideStream_KeepsBytesAfterMarker()
+    {
+        var marker = "TAIL-IBEGA-KEEP"u8.ToArray();
+        var payload = new byte[6000];
+        Array.Fill(payload, (byte)'Q');
+        "endobj"u8.CopyTo(payload.AsSpan(120));
+        marker.CopyTo(payload.AsSpan(payload.Length - marker.Length));
+        var input = Path.Combine(_testDir, "indirect.pdf");
+        WriteStreamPdf(input, payload, "<< /Length 6 0 R >>", indirectLength: payload.Length);
+        var output = Path.Combine(_testDir, "indirect-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes * 2 < result.OriginalSizeBytes);
+        Assert.True(InflateStreams(await File.ReadAllBytesAsync(output)).AsSpan().IndexOf(marker) >= 0);
+    }
+
     private static void WriteUncompressedPdf(string path)
     {
         var payload = "BT\n" + string.Concat(Enumerable.Repeat($"({new string('Q', 160)}) Tj\n", 400)) + "ET\n";
@@ -384,6 +429,123 @@ public sealed class PdfCompressionServiceTests : IDisposable
         foreach (var part in parts)
         {
             output.Write(part);
+        }
+    }
+
+    private static void WriteStreamPdf(string path, byte[] payload, string dictionary, int? indirectLength = null)
+    {
+        var parts = new List<byte[]>();
+        var offsets = new SortedDictionary<int, long>();
+        long cursor = 0;
+
+        void Add(byte[] bytes)
+        {
+            parts.Add(bytes);
+            cursor += bytes.Length;
+        }
+
+        void AddText(string text) => Add(Encoding.ASCII.GetBytes(text));
+
+        void AddObject(int number, string text, byte[]? raw = null, string? suffix = null)
+        {
+            offsets[number] = cursor;
+            AddText(text);
+            if (raw != null)
+            {
+                Add(raw);
+            }
+
+            if (suffix != null)
+            {
+                AddText(suffix);
+            }
+        }
+
+        AddText("%PDF-1.4\n");
+        AddObject(1, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        AddObject(2, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        AddObject(3, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n");
+        AddObject(4, $"4 0 obj\n{dictionary}\nstream\n", payload, "\nendstream\nendobj\n");
+        if (indirectLength.HasValue)
+        {
+            AddObject(6, $"6 0 obj\n{indirectLength.Value}\nendobj\n");
+        }
+
+        var size = offsets.Keys.Max() + 1;
+        var xrefPos = cursor;
+        var xref = new StringBuilder();
+        xref.Append($"xref\n0 {size}\n");
+        xref.Append("0000000000 65535 f \n");
+        for (var number = 1; number < size; number++)
+        {
+            xref.Append(offsets.TryGetValue(number, out var offset)
+                ? $"{offset:D10} 00000 n \n"
+                : "0000000000 65535 f \n");
+        }
+
+        AddText(xref.ToString());
+        AddText($"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
+
+        using var output = File.Create(path);
+        foreach (var part in parts)
+        {
+            output.Write(part);
+        }
+    }
+
+    private static byte[] InflateStreams(byte[] pdf)
+    {
+        using var inflated = new MemoryStream();
+        var cursor = 0;
+        while (cursor < pdf.Length)
+        {
+            var at = pdf.AsSpan(cursor).IndexOf("stream"u8);
+            if (at < 0)
+            {
+                break;
+            }
+
+            var data = cursor + at + "stream"u8.Length;
+            if (data < pdf.Length && pdf[data] == (byte)'\r') data++;
+            if (data < pdf.Length && pdf[data] == (byte)'\n') data++;
+            var endRelative = pdf.AsSpan(data).IndexOf("endstream"u8);
+            if (endRelative < 0)
+            {
+                break;
+            }
+
+            var raw = pdf[data..(data + endRelative)];
+            while (raw.Length > 0 && raw[^1] is (byte)'\n' or (byte)'\r')
+            {
+                raw = raw[..^1];
+            }
+
+            if (!TryInflate(raw, zlib: true, inflated))
+            {
+                TryInflate(raw, zlib: false, inflated);
+            }
+
+            cursor = data + endRelative + "endstream"u8.Length;
+        }
+
+        return inflated.ToArray();
+    }
+
+    private static bool TryInflate(byte[] raw, bool zlib, MemoryStream inflated)
+    {
+        try
+        {
+            using var input = new MemoryStream(raw);
+            using Stream decoder = zlib
+                ? new ZLibStream(input, CompressionMode.Decompress)
+                : new DeflateStream(input, CompressionMode.Decompress);
+            var before = inflated.Length;
+            decoder.CopyTo(inflated);
+            return inflated.Length > before;
+        }
+        catch
+        {
+            return false;
         }
     }
 }

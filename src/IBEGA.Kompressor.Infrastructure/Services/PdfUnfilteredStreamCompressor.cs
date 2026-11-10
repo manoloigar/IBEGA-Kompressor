@@ -40,8 +40,20 @@ internal static class PdfUnfilteredStreamCompressor
 
             var rawObjects = new SortedDictionary<int, byte[]>();
             var cursor = 0;
-            while (TryFindNextObject(source, cursor, out var objectNumber, out var objStart, out var objEnd))
+            while (TryFindNextObject(
+                       source,
+                       cursor,
+                       rawObjects,
+                       out var objectNumber,
+                       out var objStart,
+                       out var objEnd,
+                       out var unsafeStream))
             {
+                if (unsafeStream)
+                {
+                    return false;
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
                 rawObjects[objectNumber] = source.AsSpan(objStart, objEnd - objStart).ToArray();
                 cursor = objEnd;
@@ -265,7 +277,7 @@ internal static class PdfUnfilteredStreamCompressor
 
         var header = Encoding.ASCII.GetString(dict);
         header = ReplaceLength(header, compressed.Length);
-        header = header.Replace(">>", "/Filter /FlateDecode >>", StringComparison.Ordinal);
+        header = InsertFlateFilter(header);
         recompressed = BuildStreamObject(header, compressed);
         return true;
     }
@@ -529,13 +541,16 @@ internal static class PdfUnfilteredStreamCompressor
     private static bool TryFindNextObject(
         byte[] source,
         int start,
+        IReadOnlyDictionary<int, byte[]> knownObjects,
         out int objectNumber,
         out int objStart,
-        out int objEnd)
+        out int objEnd,
+        out bool unsafeStream)
     {
         objectNumber = 0;
         objStart = 0;
         objEnd = 0;
+        unsafeStream = false;
         var idx = IndexOf(source, ObjToken, start);
         while (idx >= 0)
         {
@@ -543,16 +558,21 @@ internal static class PdfUnfilteredStreamCompressor
                 && idx >= 2
                 && IsObjectToken(source, idx, out var number, out var headerStart))
             {
-                var end = FindObjectEnd(source, idx, headerStart);
-                if (end < 0)
+                var end = FindObjectEnd(source, idx, headerStart, knownObjects, out unsafeStream);
+                if (unsafeStream)
                 {
-                    return false;
+                    objectNumber = number;
+                    objStart = headerStart;
+                    return true;
                 }
 
-                objectNumber = number;
-                objStart = headerStart;
-                objEnd = end;
-                return true;
+                if (end >= 0)
+                {
+                    objectNumber = number;
+                    objStart = headerStart;
+                    objEnd = end;
+                    return true;
+                }
             }
 
             idx = IndexOf(source, ObjToken, idx + 1);
@@ -561,14 +581,20 @@ internal static class PdfUnfilteredStreamCompressor
         return false;
     }
 
-    private static int FindObjectEnd(byte[] source, int objKeyword, int headerStart)
+    private static int FindObjectEnd(
+        byte[] source,
+        int objKeyword,
+        int headerStart,
+        IReadOnlyDictionary<int, byte[]> knownObjects,
+        out bool unsafeStream)
     {
+        unsafeStream = false;
         var streamAt = IndexOf(source, StreamToken, objKeyword);
         var directEnd = IndexOf(source, EndObjToken, objKeyword + ObjToken.Length);
         if (streamAt >= 0 && (directEnd < 0 || streamAt < directEnd))
         {
             var dict = source.AsSpan(headerStart, streamAt - headerStart);
-            if (TryGetDirectLength(dict, out var length) && length > 0)
+            if (TryResolveStreamLength(source, dict, knownObjects, out var length))
             {
                 var dataStart = SkipStreamNewline(source, streamAt + StreamToken.Length);
                 var afterPayload = dataStart + length;
@@ -581,9 +607,96 @@ internal static class PdfUnfilteredStreamCompressor
                     }
                 }
             }
+
+            // Hay un stream, pero su /Length no se pudo leer. No se usa el primer
+            // endobj: puede ser un byte casual dentro de la imagen.
+            unsafeStream = true;
+            return -1;
         }
 
         return directEnd < 0 ? -1 : directEnd + EndObjToken.Length;
+    }
+
+    private static bool TryResolveStreamLength(
+        byte[] source,
+        ReadOnlySpan<byte> dict,
+        IReadOnlyDictionary<int, byte[]> knownObjects,
+        out int length)
+    {
+        if (TryResolveLength(dict, knownObjects, out length) && length > 0)
+        {
+            return true;
+        }
+
+        length = 0;
+        var text = Encoding.ASCII.GetString(dict);
+        var at = text.IndexOf("/Length", StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return false;
+        }
+
+        var rest = text[(at + "/Length".Length)..].TrimStart();
+        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith("R", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return int.TryParse(parts[0], out var objectNumber)
+            && TryFindIntegerObject(source, objectNumber, out length)
+            && length > 0;
+    }
+
+    private static bool TryFindIntegerObject(byte[] source, int objectNumber, out int value)
+    {
+        value = 0;
+        var token = Encoding.ASCII.GetBytes($"{objectNumber} 0 obj");
+        var at = 0;
+        while (at < source.Length)
+        {
+            var idx = IndexOf(source, token, at);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            if (idx == 0 || !IsAsciiLetterOrDigit(source[idx - 1]))
+            {
+                var windowLength = Math.Min(64, source.Length - idx);
+                var window = Encoding.ASCII.GetString(source, idx, windowLength);
+                var obj = window.IndexOf("obj", StringComparison.Ordinal);
+                var end = window.IndexOf("endobj", StringComparison.Ordinal);
+                if (obj >= 0 && end > obj)
+                {
+                    var middle = window[(obj + 3)..end].Trim();
+                    if (int.TryParse(middle, out value) && value > 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            at = idx + token.Length;
+        }
+
+        return false;
+    }
+
+    private static string InsertFlateFilter(string header)
+    {
+        if (header.Contains("/FlateDecode", StringComparison.Ordinal))
+        {
+            return header;
+        }
+
+        var close = header.LastIndexOf(">>", StringComparison.Ordinal);
+        if (close < 0)
+        {
+            return header;
+        }
+
+        return header[..close] + "/Filter /FlateDecode " + header[close..];
     }
 
     private static bool IsObjectKeyword(byte[] source, int objIndex)
@@ -832,14 +945,7 @@ internal static class PdfUnfilteredStreamCompressor
 
         var compressed = Flate(payload);
         var newHeader = ReplaceIntEntry(header, "/First", indexBytes.Length);
-        if (!newHeader.Contains("/FlateDecode", StringComparison.Ordinal))
-        {
-            var close = newHeader.LastIndexOf(">>", StringComparison.Ordinal);
-            if (close >= 0)
-            {
-                newHeader = newHeader[..close] + "/Filter /FlateDecode " + newHeader[close..];
-            }
-        }
+        newHeader = InsertFlateFilter(newHeader);
 
         newHeader = ReplaceLength(newHeader, compressed.Length);
         var rebuilt = BuildStreamObject(newHeader, compressed);
