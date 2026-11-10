@@ -86,8 +86,9 @@ public sealed class IbkContainerCompressionServiceTests : IDisposable
     {
         var folder = Path.Combine(_testDir, "docs");
         Directory.CreateDirectory(Path.Combine(folder, "sub"));
-        await File.WriteAllTextAsync(Path.Combine(folder, "root.txt"), "root");
-        await File.WriteAllTextAsync(Path.Combine(folder, "sub", "nested.txt"), "nested");
+        var payload = new string('A', 4096);
+        await File.WriteAllTextAsync(Path.Combine(folder, "root.txt"), payload);
+        await File.WriteAllTextAsync(Path.Combine(folder, "sub", "nested.txt"), payload);
         var output = Path.Combine(_testDir, "folder.ibk");
 
         var result = await _service.CompressAsync([folder], output, CompressionOptions.Default);

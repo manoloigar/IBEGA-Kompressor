@@ -123,29 +123,6 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                 cancellationToken,
                 compressionProgress);
 
-            if (!compressionResult.Success && service is not IbkContainerCompressionService)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (tempFilePath != null)
-                {
-                    _tempFileManager.DeleteTempFile(tempFilePath);
-                }
-
-                service = _fallbackService;
-                var archiveExtension = service is IArchiveContainerService archiveService
-                    ? archiveService.ArchiveExtension
-                    : ".ibk";
-                tempFilePath = _tempFileManager.CreateTempFile(archiveExtension);
-                AlignJobOutputExtension(job, service);
-                job.OutputPath = GetAvailableOutputPath(job.OutputPath);
-                compressionResult = await service.CompressAsync(
-                    job.InputPaths,
-                    tempFilePath,
-                    options,
-                    cancellationToken,
-                    compressionProgress);
-            }
-
             if (!compressionResult.Success)
             {
                 cancellationToken.ThrowIfCancellationRequested();

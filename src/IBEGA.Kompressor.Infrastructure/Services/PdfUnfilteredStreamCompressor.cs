@@ -418,7 +418,7 @@ internal static class PdfUnfilteredStreamCompressor
                 && idx >= 2
                 && IsObjectToken(source, idx, out var number, out var headerStart))
             {
-                var end = IndexOf(source, EndObjToken, idx + ObjToken.Length);
+                var end = FindObjectEnd(source, idx, headerStart);
                 if (end < 0)
                 {
                     return false;
@@ -426,7 +426,7 @@ internal static class PdfUnfilteredStreamCompressor
 
                 objectNumber = number;
                 objStart = headerStart;
-                objEnd = end + EndObjToken.Length;
+                objEnd = end;
                 return true;
             }
 
@@ -434,6 +434,31 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         return false;
+    }
+
+    private static int FindObjectEnd(byte[] source, int objKeyword, int headerStart)
+    {
+        var streamAt = IndexOf(source, StreamToken, objKeyword);
+        var directEnd = IndexOf(source, EndObjToken, objKeyword + ObjToken.Length);
+        if (streamAt >= 0 && (directEnd < 0 || streamAt < directEnd))
+        {
+            var dict = source.AsSpan(headerStart, streamAt - headerStart);
+            if (TryGetDirectLength(dict, out var length) && length > 0)
+            {
+                var dataStart = SkipStreamNewline(source, streamAt + StreamToken.Length);
+                var afterPayload = dataStart + length;
+                if (afterPayload <= source.Length)
+                {
+                    var end = IndexOf(source, EndObjToken, afterPayload);
+                    if (end >= 0)
+                    {
+                        return end + EndObjToken.Length;
+                    }
+                }
+            }
+        }
+
+        return directEnd < 0 ? -1 : directEnd + EndObjToken.Length;
     }
 
     private static bool IsObjectKeyword(byte[] source, int objIndex)

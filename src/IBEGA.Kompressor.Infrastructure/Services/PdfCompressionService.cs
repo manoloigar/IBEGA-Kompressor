@@ -116,7 +116,7 @@ public sealed class PdfCompressionService : ICompressionService
                     ConsiderCandidate(rebuiltCandidate, inputInfo.Length, ref bestPath, ref bestSize);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && bestPath != null)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ClosePdf(ref document, ref source, ref inputStream);
             }
