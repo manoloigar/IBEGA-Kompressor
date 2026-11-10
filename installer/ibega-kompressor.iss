@@ -1,5 +1,5 @@
 #define MyAppName "IBEGA Kompressor"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "IBEGA Development"
 #define MyAppExeName "IBEGA.Kompressor.App.exe"
 #define MyAppId "{{8E6C2A1F-3B47-4D9E-9C21-6F0A1B8D4E73}"

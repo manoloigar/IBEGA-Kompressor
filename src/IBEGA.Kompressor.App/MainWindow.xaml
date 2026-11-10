@@ -68,21 +68,27 @@
                    Grid.Column="1"
                    Background="#000000" />
 
-            <StackPanel Grid.Row="1"
-                        Grid.ColumnSpan="2"
-                        Orientation="Horizontal"
-                        VerticalAlignment="Center"
-                        Padding="16,0,16,8">
-                <TextBlock Text="Desarrollado por"
-                           Foreground="#808080"
+            <Grid Grid.Row="1"
+                  Grid.ColumnSpan="2"
+                  Padding="16,0,16,8">
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="Desarrollado por"
+                               Foreground="#808080"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0" />
+                    <Image x:Name="FooterLogo"
+                           Height="22"
+                           Stretch="Uniform"
+                           UseLayoutRounding="True"
+                           VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock x:Name="VersionText"
+                           HorizontalAlignment="Right"
                            VerticalAlignment="Center"
-                           Margin="0,0,10,0" />
-                <Image x:Name="FooterLogo"
-                       Height="22"
-                       Stretch="Uniform"
-                       UseLayoutRounding="True"
-                       VerticalAlignment="Center" />
-            </StackPanel>
+                           Foreground="#FFFFFF"
+                           FontSize="12" />
+            </Grid>
         </Grid>
     </Grid>
 </Window>

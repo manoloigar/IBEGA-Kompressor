@@ -12,13 +12,23 @@ public sealed partial class MainWindow : Window
         StartupLog.Write("MainWindow ctor");
         InitializeComponent();
         StartupLog.Write("MainWindow InitializeComponent");
-        Title = "IBEGA Kompressor";
+        var versionLabel = AssemblyVersionLabel();
+        Title = $"IBEGA Kompressor {versionLabel}";
+        VersionText.Text = versionLabel;
         TrySetWindowIcon();
         Activated += OnWindowActivated;
         TitleLogo.IsHitTestVisible = false;
         FooterLogo.IsHitTestVisible = false;
         RootFrame.Loaded += OnRootFrameLoaded;
         StartupLog.Write("MainWindow ctor done");
+    }
+
+    private static string AssemblyVersionLabel()
+    {
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        return version is null
+            ? "1.0.1"
+            : $"{version.Major}.{version.Minor}.{version.Build}";
     }
 
     private void TrySetWindowIcon()
