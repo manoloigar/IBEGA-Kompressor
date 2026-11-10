@@ -5,8 +5,8 @@ using System.Text;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Recomprime streams de un PDF: abre object streams, aplica Flate a streams
-/// sin filtro y vuelve a codificar JPEG (DCTDecode y fotos en Flate).
+/// Recomprime streams de un PDF: reempaqueta object streams, aplica Flate a
+/// streams sin filtro y vuelve a codificar JPEG (DCTDecode y fotos en Flate).
 /// </summary>
 internal static class PdfUnfilteredStreamCompressor
 {
@@ -47,28 +47,34 @@ internal static class PdfUnfilteredStreamCompressor
                 cursor = objEnd;
             }
 
-            rawObjects = ExpandObjectStreams(rawObjects);
-
-            var objects = new SortedDictionary<int, byte[]>();
-            foreach (var (number, original) in rawObjects)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                objects[number] = await RecompressObjectAsync(
-                        original,
-                        rawObjects,
-                        quality,
-                        jpegRecompress,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            if (objects.Count == 0 || !objects.ContainsKey(rootObjectNumber))
+            if (rawObjects.Count == 0 || !rawObjects.ContainsKey(rootObjectNumber))
             {
                 return false;
             }
 
-            WriteClassicPdf(outputPath, objects, rootObjectNumber);
-            return File.Exists(outputPath) && new FileInfo(outputPath).Length > 0;
+            var attempts = QualityAttempts(quality).ToArray();
+            for (var attemptIndex = 0; attemptIndex < attempts.Length; attemptIndex++)
+            {
+                var candidate = await RenderSmallerCandidateAsync(
+                        rawObjects,
+                        rootObjectNumber,
+                        attempts[attemptIndex],
+                        descend: attemptIndex == 0,
+                        jpegRecompress,
+                        source.Length,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (candidate == null)
+                {
+                    continue;
+                }
+
+                await File.WriteAllBytesAsync(outputPath, candidate, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            TryDelete(outputPath);
+            return false;
         }
         catch (OperationCanceledException)
         {
@@ -82,12 +88,99 @@ internal static class PdfUnfilteredStreamCompressor
         }
     }
 
+    private static async Task<byte[]?> RenderSmallerCandidateAsync(
+        SortedDictionary<int, byte[]> rawObjects,
+        int rootObjectNumber,
+        int quality,
+        bool descend,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        int originalSize,
+        CancellationToken cancellationToken)
+    {
+        byte[]? best = null;
+        foreach (var expand in new[] { false, true })
+        {
+            byte[]? rendered;
+            try
+            {
+                rendered = await RenderAsync(
+                        rawObjects,
+                        rootObjectNumber,
+                        expand,
+                        quality,
+                        descend,
+                        jpegRecompress,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (rendered == null || rendered.Length == 0 || rendered.Length >= originalSize)
+            {
+                continue;
+            }
+
+            if (best == null || rendered.Length < best.Length)
+            {
+                best = rendered;
+            }
+        }
+
+        return best;
+    }
+
+    private static async Task<byte[]?> RenderAsync(
+        SortedDictionary<int, byte[]> rawObjects,
+        int rootObjectNumber,
+        bool expand,
+        int quality,
+        bool descend,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        CancellationToken cancellationToken)
+    {
+        var sourceObjects = expand ? ExpandObjectStreams(rawObjects) : rawObjects;
+        if (sourceObjects.Count == 0 || !sourceObjects.ContainsKey(rootObjectNumber))
+        {
+            return null;
+        }
+
+        var objects = new SortedDictionary<int, byte[]>();
+        foreach (var (number, original) in sourceObjects)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            objects[number] = await RecompressObjectAsync(
+                    original,
+                    sourceObjects,
+                    quality,
+                    jpegRecompress,
+                    cancellationToken,
+                    descend)
+                .ConfigureAwait(false);
+        }
+
+        if (!objects.ContainsKey(rootObjectNumber))
+        {
+            return null;
+        }
+
+        return RenderPdf(objects, rootObjectNumber);
+    }
+
     private static async Task<byte[]> RecompressObjectAsync(
         byte[] original,
         IReadOnlyDictionary<int, byte[]> objects,
         int quality,
         Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool descend = true,
+        bool repackObjectStreams = true)
     {
         if (TryRecompressUnfiltered(original, objects, out var flate))
         {
@@ -96,7 +189,13 @@ internal static class PdfUnfilteredStreamCompressor
 
         if (jpegRecompress != null)
         {
-            var jpeg = await TryRecompressDctAsync(original, objects, quality, jpegRecompress, cancellationToken)
+            var jpeg = await TryRecompressDctAsync(
+                    original,
+                    objects,
+                    quality,
+                    descend,
+                    jpegRecompress,
+                    cancellationToken)
                 .ConfigureAwait(false);
             if (jpeg != null)
             {
@@ -115,6 +214,22 @@ internal static class PdfUnfilteredStreamCompressor
                 {
                     return fromFlate;
                 }
+            }
+        }
+
+        if (repackObjectStreams)
+        {
+            var packed = await TryRepackObjectStreamAsync(
+                    original,
+                    objects,
+                    quality,
+                    descend,
+                    jpegRecompress,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (packed != null)
+            {
+                return packed;
             }
         }
 
@@ -159,6 +274,7 @@ internal static class PdfUnfilteredStreamCompressor
         byte[] original,
         IReadOnlyDictionary<int, byte[]> objects,
         int quality,
+        bool descend,
         Func<byte[], int, CancellationToken, Task<byte[]?>> jpegRecompress,
         CancellationToken cancellationToken)
     {
@@ -173,7 +289,10 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var header = Encoding.ASCII.GetString(dict);
-        foreach (var attempt in QualityAttempts(quality))
+        IEnumerable<int> attempts = descend
+            ? QualityAttempts(quality)
+            : new[] { Math.Clamp(quality, 1, 100) };
+        foreach (var attempt in attempts)
         {
             var recompressedJpeg = await jpegRecompress(raw, attempt, cancellationToken).ConfigureAwait(false);
             if (recompressedJpeg != null && recompressedJpeg.Length < raw.Length)
@@ -341,14 +460,20 @@ internal static class PdfUnfilteredStreamCompressor
         return output.ToArray();
     }
 
+    private static byte[] RenderPdf(SortedDictionary<int, byte[]> objects, int rootObjectNumber)
+    {
+        using var stream = new MemoryStream();
+        WriteClassicPdf(stream, objects, rootObjectNumber);
+        return stream.ToArray();
+    }
+
     private static void WriteClassicPdf(
-        string outputPath,
+        Stream stream,
         SortedDictionary<int, byte[]> objects,
         int rootObjectNumber)
     {
         var maxObject = objects.Keys.Max();
         var offsets = new long[maxObject + 1];
-        using var stream = File.Create(outputPath);
         stream.Write("%PDF-1.4\n%"u8);
         stream.Write([0xE2, 0xE3, 0xCF, 0xD3, (byte)'\n']);
 
@@ -636,12 +761,142 @@ internal static class PdfUnfilteredStreamCompressor
         return expanded;
     }
 
+    private static async Task<byte[]?> TryRepackObjectStreamAsync(
+        byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        int quality,
+        bool descend,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        CancellationToken cancellationToken)
+    {
+        if (!TryReadObjectStream(original, objects, out var header, out var entries))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var body = entries[i].Body;
+            var updated = await RecompressObjectAsync(
+                    body,
+                    objects,
+                    quality,
+                    jpegRecompress,
+                    cancellationToken,
+                    descend,
+                    repackObjectStreams: false)
+                .ConfigureAwait(false);
+            if (ReferenceEquals(updated, body))
+            {
+                continue;
+            }
+
+            updated = StripTrailingEndObj(updated);
+            if (updated.Length < body.Length)
+            {
+                entries[i] = (entries[i].Number, updated);
+            }
+        }
+
+        var offsets = new int[entries.Count];
+        var cursor = 0;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            offsets[i] = cursor;
+            cursor += entries[i].Body.Length;
+        }
+
+        var index = new StringBuilder();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (i > 0)
+            {
+                index.Append(' ');
+            }
+
+            index.Append(entries[i].Number.ToString(CultureInfo.InvariantCulture));
+            index.Append(' ');
+            index.Append(offsets[i].ToString(CultureInfo.InvariantCulture));
+        }
+
+        index.Append('\n');
+        var indexBytes = Encoding.ASCII.GetBytes(index.ToString());
+        var payload = new byte[indexBytes.Length + cursor];
+        Buffer.BlockCopy(indexBytes, 0, payload, 0, indexBytes.Length);
+        var writeAt = indexBytes.Length;
+        foreach (var entry in entries)
+        {
+            Buffer.BlockCopy(entry.Body, 0, payload, writeAt, entry.Body.Length);
+            writeAt += entry.Body.Length;
+        }
+
+        var compressed = Flate(payload);
+        var newHeader = ReplaceIntEntry(header, "/First", indexBytes.Length);
+        if (!newHeader.Contains("/FlateDecode", StringComparison.Ordinal))
+        {
+            var close = newHeader.LastIndexOf(">>", StringComparison.Ordinal);
+            if (close >= 0)
+            {
+                newHeader = newHeader[..close] + "/Filter /FlateDecode " + newHeader[close..];
+            }
+        }
+
+        newHeader = ReplaceLength(newHeader, compressed.Length);
+        var rebuilt = BuildStreamObject(newHeader, compressed);
+        return rebuilt.Length < original.Length ? rebuilt : null;
+    }
+
+    private static byte[] StripTrailingEndObj(byte[] body)
+    {
+        if (body.AsSpan().EndsWith("endobj\n"u8))
+        {
+            return body[..^"endobj\n".Length];
+        }
+
+        if (body.AsSpan().EndsWith("endobj"u8))
+        {
+            return body[..^"endobj".Length];
+        }
+
+        return body;
+    }
+
     private static bool TryExpandObjectStream(
         byte[] original,
         IReadOnlyDictionary<int, byte[]> objects,
         out List<(int Number, byte[] Body)> children)
     {
         children = [];
+        if (!TryReadObjectStream(original, objects, out _, out var entries))
+        {
+            return false;
+        }
+
+        foreach (var (number, body) in entries)
+        {
+            using var wrapped = new MemoryStream();
+            wrapped.Write(Encoding.ASCII.GetBytes($"{number} 0 obj\n"));
+            wrapped.Write(body);
+            if (body.Length == 0 || body[^1] != (byte)'\n')
+            {
+                wrapped.Write("\n"u8);
+            }
+
+            wrapped.Write("endobj\n"u8);
+            children.Add((number, wrapped.ToArray()));
+        }
+
+        return children.Count == entries.Count;
+    }
+
+    private static bool TryReadObjectStream(
+        byte[] original,
+        IReadOnlyDictionary<int, byte[]> objects,
+        out string header,
+        out List<(int Number, byte[] Body)> entries)
+    {
+        header = string.Empty;
+        entries = [];
         if (!TryGetStreamPayload(original, objects, out var dict, out var raw))
         {
             return false;
@@ -652,7 +907,7 @@ internal static class PdfUnfilteredStreamCompressor
             return false;
         }
 
-        var header = Encoding.ASCII.GetString(dict);
+        header = Encoding.ASCII.GetString(dict);
         if (!TryGetIntEntry(header, "/N", out var count) || count <= 0 || count > 200_000)
         {
             return false;
@@ -681,7 +936,7 @@ internal static class PdfUnfilteredStreamCompressor
             return false;
         }
 
-        var entries = new (int Number, int Offset)[count];
+        var located = new (int Number, int Offset)[count];
         for (var i = 0; i < count; i++)
         {
             if (!int.TryParse(index[i * 2], out var childNumber)
@@ -690,10 +945,10 @@ internal static class PdfUnfilteredStreamCompressor
                 return false;
             }
 
-            entries[i] = (childNumber, offset);
+            located[i] = (childNumber, offset);
         }
 
-        var order = entries
+        var order = located
             .Select((entry, position) => (entry.Number, entry.Offset, Position: position))
             .OrderBy(entry => entry.Offset)
             .ToArray();
@@ -713,24 +968,15 @@ internal static class PdfUnfilteredStreamCompressor
         for (var i = 0; i < count; i++)
         {
             var body = bodies[i];
-            if (body == null || entries[i].Number <= 0)
+            if (body == null || located[i].Number <= 0)
             {
                 return false;
             }
 
-            using var wrapped = new MemoryStream();
-            wrapped.Write(Encoding.ASCII.GetBytes($"{entries[i].Number} 0 obj\n"));
-            wrapped.Write(body);
-            if (body.Length == 0 || body[^1] != (byte)'\n')
-            {
-                wrapped.Write("\n"u8);
-            }
-
-            wrapped.Write("endobj\n"u8);
-            children.Add((entries[i].Number, wrapped.ToArray()));
+            entries.Add((located[i].Number, body));
         }
 
-        return children.Count == count;
+        return entries.Count == count;
     }
 
     private static bool TryInflate(byte[] raw, out byte[] inflated)
@@ -770,6 +1016,39 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         return parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith('R');
+    }
+
+    private static string ReplaceIntEntry(string dict, string key, int value)
+    {
+        var at = 0;
+        while (at < dict.Length)
+        {
+            var found = dict.IndexOf(key, at, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return dict;
+            }
+
+            var after = found + key.Length;
+            if (after < dict.Length && char.IsLetter(dict[after]))
+            {
+                at = after;
+                continue;
+            }
+
+            var valueStart = after;
+            while (valueStart < dict.Length && char.IsWhiteSpace(dict[valueStart])) valueStart++;
+            var valueEnd = valueStart;
+            while (valueEnd < dict.Length && (char.IsDigit(dict[valueEnd]) || dict[valueEnd] == '-')) valueEnd++;
+            if (valueEnd == valueStart)
+            {
+                return dict;
+            }
+
+            return dict[..valueStart] + value.ToString(CultureInfo.InvariantCulture) + dict[valueEnd..];
+        }
+
+        return dict;
     }
 
     private static string ReplaceLength(string dict, int newLength)

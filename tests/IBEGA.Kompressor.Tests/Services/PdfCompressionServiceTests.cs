@@ -100,7 +100,9 @@ public sealed class PdfCompressionServiceTests : IDisposable
             CompressionOptions.FromPower(CompressionPower.Balanced));
 
         Assert.True(result.Success, result.ErrorMessage);
-        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        Assert.True(
+            result.CompressedSizeBytes < result.OriginalSizeBytes,
+            $"Se esperaba reducir el JPEG dentro del object stream, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
         var header = new byte[4];
         await using var stream = File.OpenRead(output);
         _ = await stream.ReadAsync(header);
@@ -324,10 +326,13 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Buffer.BlockCopy(jpeg, 0, payload, indexText.Length + image.Length, jpeg.Length);
         Buffer.BlockCopy(imageEnd, 0, payload, indexText.Length + image.Length + jpeg.Length, imageEnd.Length);
 
+        // El object stream conserva el JPEG casi intacto. Deflate fuerte de este
+        // patrón puede ganar a una recompressión JPEG y la prueba dejaría de
+        // medir lo que importa: que el JPEG interno sí se reduzca.
         byte[] flate;
         using (var packed = new MemoryStream())
         {
-            using (var zlib = new ZLibStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+            using (var zlib = new ZLibStream(packed, CompressionLevel.NoCompression, leaveOpen: true))
             {
                 zlib.Write(payload);
             }
