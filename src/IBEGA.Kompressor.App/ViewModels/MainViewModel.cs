@@ -195,7 +195,7 @@ public partial class MainViewModel : ObservableObject
 
             Jobs.Add(new CompressionJob
             {
-                InputPaths = [filePath],
+                InputPaths = new[] { filePath },
                 OutputPath = outputPath
             });
         }
@@ -219,7 +219,7 @@ public partial class MainViewModel : ObservableObject
 
         Jobs.Add(new CompressionJob
         {
-            InputPaths = [normalizedPath],
+            InputPaths = new[] { normalizedPath },
             OutputPath = outputPath
         });
 
