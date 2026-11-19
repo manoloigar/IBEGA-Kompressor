@@ -1,0 +1,200 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+
+namespace IBEGA.Kompressor.Tests.Services;
+
+/// <summary>
+/// PDFs pequeños con xref clásico para los casos que la reescritura solía dañar.
+/// </summary>
+internal static class PdfFixtures
+{
+    public const string SampleId = "0123456789ABCDEF0123456789ABCDEF";
+
+    public static void WriteMinimal(string path)
+        => WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>"))
+            ],
+            "/Root 1 0 R");
+
+    public static void WriteWithInfoAndId(string path)
+    {
+        var content = Encoding.ASCII.GetBytes(new string('Q', 24000));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content)),
+                (5, 0, ObjectBytes(5, 0, "<< /Title (IBEGA Info) /Author (Kompressor) >>"))
+            ],
+            $"/Root 1 0 R /Info 5 0 R /ID [<{SampleId}><{SampleId}>]");
+    }
+
+    public static void WriteNonZeroGeneration(string path)
+    {
+        var content = Encoding.ASCII.GetBytes(new string('Q', 24000));
+        WriteDocument(
+            path,
+            [
+                (1, 2, ObjectBytes(1, 2, "<< /Type /Catalog /Pages 2 1 R >>")),
+                (2, 1, ObjectBytes(2, 1, "<< /Type /Pages /Kids [3 4 R] /Count 1 >>")),
+                (3, 4, ObjectBytes(3, 4, "<< /Type /Page /Parent 2 1 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content)),
+                (5, 3, ObjectBytes(5, 3, "<< /Title (Generacion) >>"))
+            ],
+            "/Root 1 2 R /Info 5 3 R /ID [<AABBCCDDEEFF00112233445566778899><AABBCCDDEEFF00112233445566778899>]");
+    }
+
+    public static void WriteEncrypted(string path)
+    {
+        var content = Encoding.ASCII.GetBytes(new string('Q', 24000));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content)),
+                (5, 0, ObjectBytes(5, 0, "<< /Title (Secreto) >>")),
+                (6, 0, ObjectBytes(6, 0, "<< /Filter /Standard /V 1 /R 2 /P -4 /O (0123456789abcdef0123456789abcdef) /U (0123456789abcdef0123456789abcdef) >>"))
+            ],
+            $"/Root 1 0 R /Info 5 0 R /Encrypt 6 0 R /ID [<{SampleId}><{SampleId}>]");
+    }
+
+    public static void WriteDeflateBomb(string path, int uncompressedBytes)
+    {
+        var compressed = DeflateZeros(uncompressedBytes);
+        var content = Encoding.ASCII.GetBytes(new string('Q', 24000));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content)),
+                (5, 0, StreamBytes(
+                    5,
+                    0,
+                    "<< /Type /ObjStm /N 1 /First 1 /Filter /FlateDecode /Length "
+                        + compressed.Length.ToString(CultureInfo.InvariantCulture)
+                        + " >>",
+                    compressed))
+            ],
+            "/Root 1 0 R");
+    }
+
+    public static void WriteDuplicateObjectHeader(string path)
+    {
+        var body = "1 0 obj\n1 2 obj\n<< /Type /Catalog >>\nendobj\n"u8.ToArray();
+        WriteDocument(path, [(1, 0, body)], "/Root 1 0 R");
+    }
+
+    public static void WriteGenerationMismatch(string path)
+    {
+        WriteDocument(
+            path,
+            [(1, 2, ObjectBytes(1, 2, "<< /Type /Catalog >>"))],
+            "/Root 1 0 R",
+            overrideGeneration: static _ => 0);
+    }
+
+    public static void WriteMissingTrailer(string path)
+    {
+        var header = "%PDF-1.4\n"u8.ToArray();
+        var body = "1 0 obj\n<< /Type /Catalog >>\nendobj\n"u8.ToArray();
+        var xrefStart = header.Length + body.Length;
+        var xref = Encoding.ASCII.GetBytes(
+            "xref\n0 2\n0000000000 65535 f \n"
+            + $"{header.Length:D10} 00000 n \n"
+            + $"startxref\n{xrefStart.ToString(CultureInfo.InvariantCulture)}\n%%EOF\n");
+        using var output = File.Create(path);
+        output.Write(header);
+        output.Write(body);
+        output.Write(xref);
+    }
+
+    private static byte[] ObjectBytes(int number, int generation, string dictionary)
+        => Encoding.ASCII.GetBytes($"{number.ToString(CultureInfo.InvariantCulture)} {generation.ToString(CultureInfo.InvariantCulture)} obj\n{dictionary}\nendobj\n");
+
+    private static byte[] StreamBytes(int number, int generation, string dictionary, byte[] payload)
+    {
+        var head = Encoding.ASCII.GetBytes(
+            $"{number.ToString(CultureInfo.InvariantCulture)} {generation.ToString(CultureInfo.InvariantCulture)} obj\n{dictionary}\nstream\n");
+        var tail = "\nendstream\nendobj\n"u8.ToArray();
+        var all = new byte[head.Length + payload.Length + tail.Length];
+        Buffer.BlockCopy(head, 0, all, 0, head.Length);
+        Buffer.BlockCopy(payload, 0, all, head.Length, payload.Length);
+        Buffer.BlockCopy(tail, 0, all, head.Length + payload.Length, tail.Length);
+        return all;
+    }
+
+    private static byte[] DeflateZeros(int count)
+    {
+        using var packed = new MemoryStream();
+        using (var zlib = new ZLibStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
+        {
+            var zeros = new byte[81920];
+            var remaining = count;
+            while (remaining > 0)
+            {
+                var take = Math.Min(zeros.Length, remaining);
+                zlib.Write(zeros, 0, take);
+                remaining -= take;
+            }
+        }
+
+        return packed.ToArray();
+    }
+
+    private static void WriteDocument(
+        string path,
+        IReadOnlyList<(int Number, int Generation, byte[] Bytes)> objects,
+        string trailerSuffix,
+        Func<int, int>? overrideGeneration = null)
+    {
+        var parts = new List<byte[]>();
+        var offsets = new SortedDictionary<int, (long Offset, int Generation)>();
+        long cursor = 0;
+
+        void Add(byte[] bytes)
+        {
+            parts.Add(bytes);
+            cursor += bytes.Length;
+        }
+
+        Add("%PDF-1.4\n"u8.ToArray());
+        foreach (var obj in objects)
+        {
+            var generation = overrideGeneration?.Invoke(obj.Number) ?? obj.Generation;
+            offsets[obj.Number] = (cursor, generation);
+            Add(obj.Bytes);
+        }
+
+        var size = offsets.Keys.Max() + 1;
+        var xrefPos = cursor;
+        var xref = new StringBuilder();
+        xref.Append(CultureInfo.InvariantCulture, $"xref\n0 {size}\n");
+        xref.Append("0000000000 65535 f \n");
+        for (var number = 1; number < size; number++)
+        {
+            xref.Append(offsets.TryGetValue(number, out var located)
+                ? $"{located.Offset.ToString("D10", CultureInfo.InvariantCulture)} {located.Generation.ToString("D5", CultureInfo.InvariantCulture)} n \n"
+                : "0000000000 65535 f \n");
+        }
+
+        xref.Append(CultureInfo.InvariantCulture, $"trailer\n<< /Size {size} {trailerSuffix} >>\nstartxref\n{xrefPos}\n%%EOF\n");
+        Add(Encoding.ASCII.GetBytes(xref.ToString()));
+
+        using var output = File.Create(path);
+        foreach (var part in parts)
+        {
+            output.Write(part);
+        }
+    }
+}

@@ -7,7 +7,8 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
 /// Implementación de IValidationService.
-/// Valida integridad de archivos usando SHA-256, tamaño y magic bytes.
+/// Valida integridad de archivos usando SHA-256, tamaño, magic bytes y,
+/// en los PDF, la coherencia de xref, objetos y trailer.
 /// </summary>
 public sealed class ValidationService : IValidationService
 {
@@ -120,6 +121,10 @@ public sealed class ValidationService : IValidationService
         {
             await ValidateArchiveStructureAsync(filePath, issues, cancellationToken);
         }
+        else if (expectedCategory == FileCategory.Pdf)
+        {
+            ValidatePdfStructure(filePath, issues);
+        }
 
         var fileInfo = new FileInfo(filePath);
         var hash = hasValidSize
@@ -141,6 +146,22 @@ public sealed class ValidationService : IValidationService
         }
 
         return ValidationReport.Valid(filePath, fileInfo.Length, hash!);
+    }
+
+    private static void ValidatePdfStructure(string filePath, List<string> issues)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(filePath);
+            if (!PdfDocumentStructure.TryValidate(bytes, out var error))
+            {
+                issues.Add(error);
+            }
+        }
+        catch (Exception ex)
+        {
+            issues.Add($"No se pudo leer el PDF para validar su estructura: {ex.Message}");
+        }
     }
 
     private static async Task ValidateArchiveStructureAsync(
