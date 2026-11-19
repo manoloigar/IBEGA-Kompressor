@@ -55,10 +55,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.True(
             result.CompressedSizeBytes * 2 < result.OriginalSizeBytes,
             $"Se esperaba una reducción clara, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
-        var header = new byte[4];
-        await using var stream = File.OpenRead(output);
-        _ = await stream.ReadAsync(header);
-        Assert.Equal("%PDF"u8.ToArray(), header);
+        await AssertPdfIsStructurallyValidAsync(output);
     }
 
     [Fact]
@@ -79,10 +76,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.True(
             result.CompressedSizeBytes < result.OriginalSizeBytes,
             $"Se esperaba reducir el JPEG embebido, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
-        var header = new byte[4];
-        await using var stream = File.OpenRead(output);
-        _ = await stream.ReadAsync(header);
-        Assert.Equal("%PDF"u8.ToArray(), header);
+        await AssertPdfIsStructurallyValidAsync(output);
     }
 
     [Fact]
@@ -103,10 +97,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.True(
             result.CompressedSizeBytes < result.OriginalSizeBytes,
             $"Se esperaba reducir el JPEG dentro del object stream, no {result.CompressedSizeBytes} desde {result.OriginalSizeBytes}.");
-        var header = new byte[4];
-        await using var stream = File.OpenRead(output);
-        _ = await stream.ReadAsync(header);
-        Assert.Equal("%PDF"u8.ToArray(), header);
+        await AssertPdfIsStructurallyValidAsync(output);
     }
 
     [Fact]
@@ -125,10 +116,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
 
         Assert.True(result.Success, result.ErrorMessage);
         Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
-        var header = new byte[4];
-        await using var stream = File.OpenRead(output);
-        _ = await stream.ReadAsync(header);
-        Assert.Equal("%PDF"u8.ToArray(), header);
+        await AssertPdfIsStructurallyValidAsync(output);
     }
 
     [Fact]
@@ -163,6 +151,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
 
         Assert.True(result.Success, result.ErrorMessage);
         Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        await AssertPdfIsStructurallyValidAsync(output);
         var rewritten = await File.ReadAllTextAsync(output);
         Assert.DoesNotContain("/DecodeParms << /Columns 4 /Filter", rewritten);
         Assert.Contains("/DecodeParms << /Columns 4 >>", rewritten);
@@ -187,7 +176,121 @@ public sealed class PdfCompressionServiceTests : IDisposable
 
         Assert.True(result.Success, result.ErrorMessage);
         Assert.True(result.CompressedSizeBytes * 2 < result.OriginalSizeBytes);
+        await AssertPdfIsStructurallyValidAsync(output);
         Assert.True(InflateStreams(await File.ReadAllBytesAsync(output)).AsSpan().IndexOf(marker) >= 0);
+    }
+
+    [Fact]
+    public async Task CompressAsync_EncryptedPdf_PassesThroughUnchanged()
+    {
+        var input = Path.Combine(_testDir, "encrypted.pdf");
+        PdfFixtures.WriteEncrypted(input);
+        var original = await File.ReadAllBytesAsync(input);
+        var output = Path.Combine(_testDir, "encrypted-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(original.Length, result.CompressedSizeBytes);
+        Assert.Equal(original, await File.ReadAllBytesAsync(output));
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_PdfWithInfoAndId_PreservesTrailerEntries()
+    {
+        var input = Path.Combine(_testDir, "info.pdf");
+        PdfFixtures.WriteWithInfoAndId(input);
+        var output = Path.Combine(_testDir, "info-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.Contains("/Info 5 0 R", rewritten);
+        Assert.Contains(PdfFixtures.SampleId, rewritten);
+        Assert.Contains("(IBEGA Info)", rewritten);
+        Assert.Contains("/Author (Kompressor)", rewritten);
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_NonZeroGeneration_WritesSingleHeaderAndMatchingXref()
+    {
+        var input = Path.Combine(_testDir, "generation.pdf");
+        PdfFixtures.WriteNonZeroGeneration(input);
+        var output = Path.Combine(_testDir, "generation-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.Contains("1 2 obj", rewritten);
+        Assert.DoesNotContain("1 0 obj", rewritten);
+        Assert.Contains("2 1 obj", rewritten);
+        Assert.DoesNotContain("2 0 obj", rewritten);
+        Assert.Contains("5 3 obj", rewritten);
+        Assert.DoesNotContain("5 0 obj", rewritten);
+        Assert.Contains("/Root 1 2 R", rewritten);
+        Assert.Contains("/Info 5 3 R", rewritten);
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_DeflateAtStreamLimit_StillRewritesOtherStreams()
+    {
+        var input = Path.Combine(_testDir, "at-limit.pdf");
+        PdfFixtures.WriteDeflateBomb(input, PdfUnfilteredStreamCompressor.MaxDecompressedStreamBytes);
+        var original = await File.ReadAllBytesAsync(input);
+        var output = Path.Combine(_testDir, "at-limit-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < original.Length);
+        Assert.NotEqual(original, await File.ReadAllBytesAsync(output));
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_HighRatioDeflateStream_PassesThroughInsteadOfInflating()
+    {
+        var uncompressed = PdfUnfilteredStreamCompressor.MaxDecompressedStreamBytes + (1024 * 1024);
+        var input = Path.Combine(_testDir, "bomb.pdf");
+        PdfFixtures.WriteDeflateBomb(input, uncompressed);
+        var original = await File.ReadAllBytesAsync(input);
+        Assert.True(original.Length * 20 < uncompressed, "El fixture no es un deflate de alta relación.");
+        var output = Path.Combine(_testDir, "bomb-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(original.Length, result.CompressedSizeBytes);
+        Assert.Equal(original, await File.ReadAllBytesAsync(output));
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    private static async Task AssertPdfIsStructurallyValidAsync(string path)
+    {
+        var report = await new ValidationService().GenerateReportAsync(path, FileCategory.Pdf);
+        Assert.True(report.IsValid, string.Join("; ", report.Issues));
     }
 
     private static void WriteUncompressedPdf(string path)

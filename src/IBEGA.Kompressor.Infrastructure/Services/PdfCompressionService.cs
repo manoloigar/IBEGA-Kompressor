@@ -50,15 +50,32 @@ public sealed class PdfCompressionService : ICompressionService
             var rebuiltCandidate = outputPath + ".rebuild.pdf";
             TryDelete(flateCandidate);
             TryDelete(rebuiltCandidate);
-            string? bestPath = null;
-            var bestSize = long.MaxValue;
 
-            if (await PdfUnfilteredStreamCompressor.TryWrite(
+            var rewrite = await PdfUnfilteredStreamCompressor.TryWrite(
                     inputPath,
                     flateCandidate,
                     options.Quality,
                     WinRtJpegBytesRecompressor.RecompressAsync,
-                    cancellationToken).ConfigureAwait(false))
+                    cancellationToken).ConfigureAwait(false);
+            if (rewrite.PassThroughOriginal)
+            {
+                // Cifrado o un flujo que superaría el tope al inflarlo.
+                TryDelete(flateCandidate);
+                TryDelete(rebuiltCandidate);
+                File.Copy(inputPath, outputPath, overwrite: true);
+                progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
+                return CompressionResult.Successful(
+                    outputPath,
+                    inputInfo.Length,
+                    new FileInfo(outputPath).Length,
+                    string.Empty,
+                    string.Empty,
+                    TimeSpan.Zero);
+            }
+
+            string? bestPath = null;
+            var bestSize = long.MaxValue;
+            if (rewrite.WroteSmallerFile)
             {
                 ConsiderCandidate(flateCandidate, inputInfo.Length, ref bestPath, ref bestSize);
             }

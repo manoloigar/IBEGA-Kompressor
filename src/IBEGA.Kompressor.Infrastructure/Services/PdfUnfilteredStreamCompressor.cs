@@ -7,6 +7,8 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 /// <summary>
 /// Recomprime streams de un PDF: reempaqueta object streams, aplica Flate a
 /// streams sin filtro y vuelve a codificar JPEG (DCTDecode y fotos en Flate).
+/// Conserva el trailer y la generación de cada objeto. Si el PDF está cifrado
+/// o un flujo inflado supera el tope, no reescribe: el servicio copia el original.
 /// </summary>
 internal static class PdfUnfilteredStreamCompressor
 {
@@ -15,10 +17,36 @@ internal static class PdfUnfilteredStreamCompressor
     private static readonly byte[] StreamToken = "stream"u8.ToArray();
     private static readonly byte[] EndStreamToken = "endstream"u8.ToArray();
 
-    public static Task<bool> TryWrite(string inputPath, string outputPath, CancellationToken cancellationToken)
+    /// <summary>Tope de un solo flujo inflado. Por encima se considera una bomba.</summary>
+    internal const int MaxDecompressedStreamBytes = 64 * 1024 * 1024;
+
+    /// <summary>Tope acumulado de bytes inflados en un intento de reescritura.</summary>
+    internal const long MaxDecompressedTotalBytes = 256L * 1024 * 1024;
+
+    private static readonly AsyncLocal<InflateBudget?> ActiveInflateBudget = new();
+
+    internal readonly record struct PdfRewriteResult(bool WroteSmallerFile, bool PassThroughOriginal)
+    {
+        public static PdfRewriteResult Smaller() => new(true, false);
+
+        public static PdfRewriteResult PassThrough() => new(false, true);
+
+        public static PdfRewriteResult NoGain() => new(false, false);
+    }
+
+    private sealed class InflateBudget
+    {
+        public long Total { get; private set; }
+
+        public void Account(int count) => Total += count;
+    }
+
+    private sealed class PdfDecompressionLimitException : Exception;
+
+    public static Task<PdfRewriteResult> TryWrite(string inputPath, string outputPath, CancellationToken cancellationToken)
         => TryWrite(inputPath, outputPath, quality: 55, jpegRecompress: null, cancellationToken);
 
-    public static async Task<bool> TryWrite(
+    public static async Task<PdfRewriteResult> TryWrite(
         string inputPath,
         string outputPath,
         int quality,
@@ -30,12 +58,24 @@ internal static class PdfUnfilteredStreamCompressor
             var source = File.ReadAllBytes(inputPath);
             if (source.Length < 8 || source[0] != (byte)'%' || source[1] != (byte)'P')
             {
-                return false;
+                return PdfRewriteResult.NoGain();
             }
 
-            if (!TryGetRootReference(source, out var rootObjectNumber))
+            if (!PdfDocumentStructure.TryRead(source, out var trailer))
             {
-                return false;
+                return PdfRewriteResult.NoGain();
+            }
+
+            // Sin la clave no se pueden reescribir streams cifrados. Copiar el
+            // original evita un PDF que conserva /Encrypt pero con bytes distintos.
+            if (trailer.HasEncrypt)
+            {
+                return PdfRewriteResult.PassThrough();
+            }
+
+            if (!trailer.TryGetReference("/Root", out var rootObjectNumber, out _))
+            {
+                return PdfRewriteResult.NoGain();
             }
 
             var rawObjects = new SortedDictionary<int, byte[]>();
@@ -51,7 +91,7 @@ internal static class PdfUnfilteredStreamCompressor
             {
                 if (unsafeStream)
                 {
-                    return false;
+                    return PdfRewriteResult.NoGain();
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -61,7 +101,7 @@ internal static class PdfUnfilteredStreamCompressor
 
             if (rawObjects.Count == 0 || !rawObjects.ContainsKey(rootObjectNumber))
             {
-                return false;
+                return PdfRewriteResult.NoGain();
             }
 
             var attempts = QualityAttempts(quality).ToArray();
@@ -70,6 +110,7 @@ internal static class PdfUnfilteredStreamCompressor
                 var candidate = await RenderSmallerCandidateAsync(
                         rawObjects,
                         rootObjectNumber,
+                        trailer,
                         attempts[attemptIndex],
                         descend: attemptIndex == 0,
                         jpegRecompress,
@@ -82,27 +123,33 @@ internal static class PdfUnfilteredStreamCompressor
                 }
 
                 await File.WriteAllBytesAsync(outputPath, candidate, cancellationToken).ConfigureAwait(false);
-                return true;
+                return PdfRewriteResult.Smaller();
             }
 
             TryDelete(outputPath);
-            return false;
+            return PdfRewriteResult.NoGain();
         }
         catch (OperationCanceledException)
         {
             TryDelete(outputPath);
             throw;
         }
+        catch (PdfDecompressionLimitException)
+        {
+            TryDelete(outputPath);
+            return PdfRewriteResult.PassThrough();
+        }
         catch
         {
             TryDelete(outputPath);
-            return false;
+            return PdfRewriteResult.NoGain();
         }
     }
 
     private static async Task<byte[]?> RenderSmallerCandidateAsync(
         SortedDictionary<int, byte[]> rawObjects,
         int rootObjectNumber,
+        PdfDocumentStructure.Trailer trailer,
         int quality,
         bool descend,
         Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
@@ -118,6 +165,7 @@ internal static class PdfUnfilteredStreamCompressor
                 rendered = await RenderAsync(
                         rawObjects,
                         rootObjectNumber,
+                        trailer,
                         expand,
                         quality,
                         descend,
@@ -125,16 +173,17 @@ internal static class PdfUnfilteredStreamCompressor
                         cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException and not PdfDecompressionLimitException)
             {
                 continue;
             }
 
             if (rendered == null || rendered.Length == 0 || rendered.Length >= originalSize)
+            {
+                continue;
+            }
+
+            if (!PdfDocumentStructure.TryValidate(rendered, out _))
             {
                 continue;
             }
@@ -151,6 +200,38 @@ internal static class PdfUnfilteredStreamCompressor
     private static async Task<byte[]?> RenderAsync(
         SortedDictionary<int, byte[]> rawObjects,
         int rootObjectNumber,
+        PdfDocumentStructure.Trailer trailer,
+        bool expand,
+        int quality,
+        bool descend,
+        Func<byte[], int, CancellationToken, Task<byte[]?>>? jpegRecompress,
+        CancellationToken cancellationToken)
+    {
+        var previousBudget = ActiveInflateBudget.Value;
+        ActiveInflateBudget.Value = new InflateBudget();
+        try
+        {
+            return await RenderWithBudgetAsync(
+                    rawObjects,
+                    rootObjectNumber,
+                    trailer,
+                    expand,
+                    quality,
+                    descend,
+                    jpegRecompress,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            ActiveInflateBudget.Value = previousBudget;
+        }
+    }
+
+    private static async Task<byte[]?> RenderWithBudgetAsync(
+        SortedDictionary<int, byte[]> rawObjects,
+        int rootObjectNumber,
+        PdfDocumentStructure.Trailer trailer,
         bool expand,
         int quality,
         bool descend,
@@ -182,7 +263,7 @@ internal static class PdfUnfilteredStreamCompressor
             return null;
         }
 
-        return RenderPdf(objects, rootObjectNumber);
+        return RenderPdf(objects, rootObjectNumber, trailer);
     }
 
     private static async Task<byte[]> RecompressObjectAsync(
@@ -356,16 +437,7 @@ internal static class PdfUnfilteredStreamCompressor
             return null;
         }
 
-        byte[] pixels;
-        try
-        {
-            using var input = new MemoryStream(raw);
-            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-            using var inflated = new MemoryStream();
-            zlib.CopyTo(inflated);
-            pixels = inflated.ToArray();
-        }
-        catch
+        if (!TryInflate(raw, out var pixels))
         {
             return null;
         }
@@ -472,42 +544,54 @@ internal static class PdfUnfilteredStreamCompressor
         return output.ToArray();
     }
 
-    private static byte[] RenderPdf(SortedDictionary<int, byte[]> objects, int rootObjectNumber)
+    private static byte[]? RenderPdf(
+        SortedDictionary<int, byte[]> objects,
+        int rootObjectNumber,
+        PdfDocumentStructure.Trailer trailer)
     {
         using var stream = new MemoryStream();
-        WriteClassicPdf(stream, objects, rootObjectNumber);
+        if (!WriteClassicPdf(stream, objects, rootObjectNumber, trailer))
+        {
+            return null;
+        }
+
         return stream.ToArray();
     }
 
-    private static void WriteClassicPdf(
+    private static bool WriteClassicPdf(
         Stream stream,
         SortedDictionary<int, byte[]> objects,
-        int rootObjectNumber)
+        int rootObjectNumber,
+        PdfDocumentStructure.Trailer trailer)
     {
         var maxObject = objects.Keys.Max();
         var offsets = new long[maxObject + 1];
-        stream.Write("%PDF-1.4\n%"u8);
+        var generations = new int[maxObject + 1];
+        stream.Write(Encoding.ASCII.GetBytes($"%PDF-{trailer.Version}\n%"));
         stream.Write([0xE2, 0xE3, 0xCF, 0xD3, (byte)'\n']);
 
         foreach (var (number, body) in objects)
         {
             offsets[number] = stream.Position;
-            if (StartsWithObjectHeader(body, number))
+            if (TryReadObjectHeader(body, number, out var generation))
             {
-                stream.Write(body);
-                if (body.Length == 0 || body[^1] != (byte)'\n')
+                if (generation > 65535)
                 {
-                    stream.Write("\n"u8);
+                    return false;
                 }
+
+                generations[number] = generation;
+                stream.Write(body);
             }
             else
             {
                 stream.Write(Encoding.ASCII.GetBytes($"{number} 0 obj\n"));
                 stream.Write(body);
-                if (body.Length == 0 || body[^1] != (byte)'\n')
-                {
-                    stream.Write("\n"u8);
-                }
+            }
+
+            if (body.Length == 0 || body[^1] != (byte)'\n')
+            {
+                stream.Write("\n"u8);
             }
         }
 
@@ -519,7 +603,7 @@ internal static class PdfUnfilteredStreamCompressor
         {
             if (objects.ContainsKey(i))
             {
-                xref.Append(CultureInfo.InvariantCulture, $"{offsets[i]:D10} 00000 n \n");
+                xref.Append(CultureInfo.InvariantCulture, $"{offsets[i]:D10} {generations[i]:D5} n \n");
             }
             else
             {
@@ -527,15 +611,62 @@ internal static class PdfUnfilteredStreamCompressor
             }
         }
 
-        xref.Append(CultureInfo.InvariantCulture,
-            $"trailer\n<< /Size {maxObject + 1} /Root {rootObjectNumber} 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
-        stream.Write(Encoding.ASCII.GetBytes(xref.ToString()));
+        xref.Append("trailer\n");
+        xref.Append(trailer.ToRewrittenDictionary(maxObject + 1, rootObjectNumber, generations[rootObjectNumber]));
+        xref.Append(CultureInfo.InvariantCulture, $"\nstartxref\n{xrefPos}\n%%EOF\n");
+        stream.Write(Encoding.Latin1.GetBytes(xref.ToString()));
+        return true;
     }
 
-    private static bool StartsWithObjectHeader(byte[] body, int number)
+    private static bool TryReadObjectHeader(ReadOnlySpan<byte> body, int expectedNumber, out int generation)
     {
-        var prefix = Encoding.ASCII.GetBytes($"{number} 0 obj");
-        return body.AsSpan().StartsWith(prefix);
+        generation = 0;
+        var index = 0;
+        if (!TryReadAsciiInt(body, ref index, out var number) || number != expectedNumber)
+        {
+            return false;
+        }
+
+        if (!ConsumeWhitespace(body, ref index) || !TryReadAsciiInt(body, ref index, out generation))
+        {
+            return false;
+        }
+
+        if (!ConsumeWhitespace(body, ref index) || index + 3 > body.Length || !body[index..].StartsWith("obj"u8))
+        {
+            return false;
+        }
+
+        var after = index + 3;
+        return after >= body.Length || !IsAsciiLetterOrDigit(body[after]);
+    }
+
+    private static bool TryReadAsciiInt(ReadOnlySpan<byte> data, ref int index, out int value)
+    {
+        value = 0;
+        var start = index;
+        while (index < data.Length && data[index] is >= (byte)'0' and <= (byte)'9')
+        {
+            index++;
+        }
+
+        return index > start
+            && int.TryParse(
+                Encoding.ASCII.GetString(data[start..index]),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out value);
+    }
+
+    private static bool ConsumeWhitespace(ReadOnlySpan<byte> data, ref int index)
+    {
+        var start = index;
+        while (index < data.Length && IsAsciiWhite(data[index]))
+        {
+            index++;
+        }
+
+        return index > start;
     }
 
     private static bool TryFindNextObject(
@@ -638,12 +769,12 @@ internal static class PdfUnfilteredStreamCompressor
 
         var rest = text[(at + "/Length".Length)..].TrimStart();
         var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith("R", StringComparison.Ordinal))
+        if (!IsIndirectReference(parts))
         {
             return false;
         }
 
-        return int.TryParse(parts[0], out var objectNumber)
+        return int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var objectNumber)
             && TryFindIntegerObject(source, objectNumber, out length)
             && length > 0;
     }
@@ -651,7 +782,7 @@ internal static class PdfUnfilteredStreamCompressor
     private static bool TryFindIntegerObject(byte[] source, int objectNumber, out int value)
     {
         value = 0;
-        var token = Encoding.ASCII.GetBytes($"{objectNumber} 0 obj");
+        var token = Encoding.ASCII.GetBytes(objectNumber.ToString(CultureInfo.InvariantCulture));
         var at = 0;
         while (at < source.Length)
         {
@@ -661,7 +792,8 @@ internal static class PdfUnfilteredStreamCompressor
                 return false;
             }
 
-            if (idx == 0 || !IsAsciiLetterOrDigit(source[idx - 1]))
+            if ((idx == 0 || !IsAsciiLetterOrDigit(source[idx - 1]))
+                && TryReadObjectHeader(source.AsSpan(idx), objectNumber, out _))
             {
                 var windowLength = Math.Min(64, source.Length - idx);
                 var window = Encoding.ASCII.GetString(source, idx, windowLength);
@@ -741,35 +873,6 @@ internal static class PdfUnfilteredStreamCompressor
         return true;
     }
 
-    private static bool TryGetRootReference(byte[] source, out int root)
-    {
-        root = 0;
-        var marker = "/Root"u8.ToArray();
-        var at = 0;
-        var found = false;
-        while (true)
-        {
-            var idx = IndexOf(source, marker, at);
-            if (idx < 0)
-            {
-                break;
-            }
-
-            var slice = Encoding.ASCII.GetString(source, idx, Math.Min(40, source.Length - idx));
-            var rest = slice["/Root".Length..].TrimStart();
-            var token = rest.Split([' ', '\r', '\n', '/'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-            if (int.TryParse(token, out var number))
-            {
-                root = number;
-                found = true;
-            }
-
-            at = idx + marker.Length;
-        }
-
-        return found;
-    }
-
     private static bool TryResolveLength(
         ReadOnlySpan<byte> dict,
         IReadOnlyDictionary<int, byte[]> objects,
@@ -789,12 +892,13 @@ internal static class PdfUnfilteredStreamCompressor
 
         var rest = text[(at + "/Length".Length)..].TrimStart();
         var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith("R", StringComparison.Ordinal))
+        if (!IsIndirectReference(parts))
         {
             return false;
         }
 
-        if (!int.TryParse(parts[0], out var objectNumber) || !objects.TryGetValue(objectNumber, out var body))
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var objectNumber)
+            || !objects.TryGetValue(objectNumber, out var body))
         {
             return false;
         }
@@ -1087,14 +1191,47 @@ internal static class PdfUnfilteredStreamCompressor
 
     private static bool TryInflate(byte[] raw, out byte[] inflated)
     {
+        inflated = [];
+        var budget = ActiveInflateBudget.Value;
+        if (budget == null)
+        {
+            return false;
+        }
+
         try
         {
-            using var input = new MemoryStream(raw);
+            using var input = new MemoryStream(raw, writable: false);
             using var zlib = new ZLibStream(input, CompressionMode.Decompress);
             using var output = new MemoryStream();
-            zlib.CopyTo(output);
+            var buffer = new byte[81920];
+            long streamTotal = 0;
+            while (true)
+            {
+                var read = zlib.Read(buffer, 0, buffer.Length);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                // El tope se comprueba antes de conservar el bloque. Si se
+                // supera, no se escribe el PDF: el llamador copia el original.
+                if (streamTotal + read > MaxDecompressedStreamBytes
+                    || budget.Total + read > MaxDecompressedTotalBytes)
+                {
+                    throw new PdfDecompressionLimitException();
+                }
+
+                output.Write(buffer, 0, read);
+                streamTotal += read;
+                budget.Account(read);
+            }
+
             inflated = output.ToArray();
             return inflated.Length > 0;
+        }
+        catch (PdfDecompressionLimitException)
+        {
+            throw;
         }
         catch
         {
@@ -1116,13 +1253,20 @@ internal static class PdfUnfilteredStreamCompressor
 
         var rest = text[(at + marker.Length)..].TrimStart();
         var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0 || !int.TryParse(parts[0], out length))
+        if (parts.Length == 0
+            || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out length))
         {
             return false;
         }
 
-        return parts.Length < 3 || parts[1] != "0" || !parts[2].StartsWith('R');
+        return !IsIndirectReference(parts);
     }
+
+    private static bool IsIndirectReference(string[] parts)
+        => parts.Length >= 3
+            && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+            && parts[2].Length > 0
+            && parts[2][0] == 'R';
 
     private static string ReplaceIntEntry(string dict, string key, int value)
     {

@@ -20,4 +20,8 @@
     <ProjectReference Include="..\IBEGA.Kompressor.Core\IBEGA.Kompressor.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="IBEGA.Kompressor.Tests" />
+  </ItemGroup>
+
 </Project>
