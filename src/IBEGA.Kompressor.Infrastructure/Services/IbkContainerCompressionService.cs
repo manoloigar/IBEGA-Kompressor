@@ -17,6 +17,9 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     public FileCategory SupportedCategory => FileCategory.Archive;
 
     /// <inheritdoc />
+    public bool CanEncrypt => true;
+
+    /// <inheritdoc />
     public string ArchiveExtension => ".ibk";
 
     /// <inheritdoc />
@@ -84,7 +87,9 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             progress?.Report(new CompressionProgress("Completado", 1.0, 1.0, totalFiles, totalFiles));
             sw.Stop();
             var outputInfo = new FileInfo(outputPath);
-            if (outputInfo.Length >= totalBytes)
+            // Una contraseña pide confidencialidad: el contenedor cifrado se conserva
+            // aunque el cifrado no reduzca el tamaño. Sin contraseña se sigue descartando.
+            if (!options.Encrypt && outputInfo.Length >= totalBytes)
             {
                 TryDelete(outputPath);
                 return CompressionResult.Skipped(

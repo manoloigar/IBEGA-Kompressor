@@ -89,9 +89,19 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             progress?.Report(0.10);
 
             // ═══════════════════════════════════════════
-            // PASO 2: Crear archivo temporal
+            // PASO 2: Elegir motor y crear archivo temporal
             // ═══════════════════════════════════════════
-            var service = SelectCompressionService(job.Category, firstPath);
+            // Imagen, PDF y Office no cifran su formato. Con contraseña se usa el
+            // contenedor IBK; si no hay motor capaz de cifrar, no se escribe en claro.
+            var service = SelectCompressionService(job.Category, firstPath, options);
+            if (options.Encrypt && !service.CanEncrypt)
+            {
+                job.Status = CompressionJobStatus.Failed;
+                job.ErrorMessage =
+                    "Hay una contraseña, pero ningún motor puede cifrar este trabajo. No se escribió un archivo en claro.";
+                return CompressionResult.Failure(job.ErrorMessage, job.OriginalSizeBytes);
+            }
+
             var extension = ResolveOutputExtension(service, job, firstPath);
             tempFilePath = _tempFileManager.CreateTempFile(extension);
 
@@ -101,8 +111,6 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // PASO 3: Comprimir al archivo temporal
             // ═══════════════════════════════════════════
             job.Status = CompressionJobStatus.Compressing;
-
-            service = SelectCompressionService(job.Category, firstPath);
 
             AlignJobOutputExtension(job, service);
             job.OutputPath = GetAvailableOutputPath(job.OutputPath);
@@ -245,8 +253,27 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                || _fallbackService.CanProcess(string.Empty);
     }
 
-    private ICompressionService SelectCompressionService(FileCategory category, string inputPath)
+    private ICompressionService SelectCompressionService(
+        FileCategory category,
+        string inputPath,
+        CompressionOptions options)
     {
+        if (options.Encrypt)
+        {
+            var encrypting = _compressionServices.FirstOrDefault(s => s.CanEncrypt && s.CanProcess(inputPath));
+            if (encrypting == null
+                && _fallbackService.CanEncrypt
+                && _fallbackService.CanProcess(inputPath))
+            {
+                encrypting = _fallbackService;
+            }
+
+            if (encrypting != null)
+            {
+                return encrypting;
+            }
+        }
+
         var service = _compressionServices.FirstOrDefault(s =>
             s.SupportedCategory == category && s.CanProcess(inputPath));
         return service ?? _fallbackService;

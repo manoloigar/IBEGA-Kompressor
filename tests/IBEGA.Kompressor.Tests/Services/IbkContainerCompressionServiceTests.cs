@@ -110,6 +110,24 @@ public sealed class IbkContainerCompressionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Compress_WithPassword_KeepsEncryptedOutputWhenNotSmaller()
+    {
+        var input = Path.Combine(_testDir, "tiny-secret.bin");
+        var output = Path.Combine(_testDir, "tiny-secret.ibk");
+        await File.WriteAllBytesAsync(input, RandomNumberGenerator.GetBytes(64));
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum, "clave-grande"));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(File.Exists(output));
+        Assert.True(_service.RequiresPassword(output));
+        Assert.True(new FileInfo(output).Length >= result.OriginalSizeBytes);
+    }
+
+    [Fact]
     public async Task Compress_IncompressibleBytes_DoesNotKeepALargerFile()
     {
         var input = Path.Combine(_testDir, "random.bin");
