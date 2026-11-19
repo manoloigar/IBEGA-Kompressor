@@ -8,6 +8,17 @@ using ZstdSharp;
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
+/// Límites de extracción del contenedor IBK. El ratio admite la compresión fuerte de Zstandard
+/// y corta una bomba pequeña; el tope de bytes y el de entradas acotan el resto.
+/// </summary>
+internal static class IbkExtractionLimits
+{
+    public const long MaxExtractedBytes = 8L * 1024 * 1024 * 1024;
+    public const int MaxEntryCount = 100_000;
+    public const long MaxExpansionRatio = 10_000;
+}
+
+/// <summary>
 /// Contenedor de producto IBK: tar + Zstandard, con cifrado AES-256-GCM opcional.
 /// Formato principal para carpetas, lotes y tipos sin motor específico (p. ej. PDF).
 /// </summary>
@@ -44,7 +55,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         }
 
         var sw = Stopwatch.StartNew();
-        string? payloadPath = null;
+        byte[]? key = null;
 
         try
         {
@@ -58,29 +69,29 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             int totalFiles = files.Count;
             progress?.Report(new CompressionProgress(string.Empty, 0, 0.05, 0, totalFiles));
 
-            payloadPath = outputPath + ".zstpayload";
-            await WriteZstdTarAsync(files, payloadPath, options.Quality, cancellationToken, progress, totalBytes, totalFiles)
-                .ConfigureAwait(false);
-
             await using (var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             {
                 if (options.Encrypt)
                 {
                     var salt = RandomNumberGenerator.GetBytes(IbkContainerFormat.SaltSize);
-                    var key = IbkContainerFormat.DeriveKey(
+                    key = IbkContainerFormat.DeriveKey(
                         options.Password!,
                         salt,
                         IbkContainerFormat.DefaultPbkdf2Iterations);
-                    IbkContainerFormat.WriteHeader(output, encrypted: true, IbkContainerFormat.DefaultPbkdf2Iterations, salt);
-                    await using var payload = new FileStream(payloadPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-                    await IbkContainerFormat.CopyEncryptedAsync(payload, output, key, cancellationToken).ConfigureAwait(false);
-                    CryptographicOperations.ZeroMemory(key);
+                    var header = IbkContainerFormat.WriteHeader(
+                        output,
+                        encrypted: true,
+                        IbkContainerFormat.DefaultPbkdf2Iterations,
+                        salt);
+                    await using var crypto = new IbkEncryptingStream(output, key, header);
+                    await WriteZstdTarAsync(files, crypto, options.Quality, cancellationToken, progress, totalBytes, totalFiles)
+                        .ConfigureAwait(false);
                 }
                 else
                 {
                     IbkContainerFormat.WriteHeader(output, encrypted: false, 0, ReadOnlySpan<byte>.Empty);
-                    await using var payload = new FileStream(payloadPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-                    await payload.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+                    await WriteZstdTarAsync(files, output, options.Quality, cancellationToken, progress, totalBytes, totalFiles)
+                        .ConfigureAwait(false);
                 }
             }
 
@@ -117,9 +128,9 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         }
         finally
         {
-            if (payloadPath != null)
+            if (key != null)
             {
-                TryDelete(payloadPath);
+                CryptographicOperations.ZeroMemory(key);
             }
         }
     }
@@ -146,9 +157,19 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             return false;
         }
 
-        using var stream = File.OpenRead(archivePath);
-        var header = IbkContainerFormat.ReadHeader(stream);
-        return header.Encrypted;
+        try
+        {
+            using var stream = File.OpenRead(archivePath);
+            var header = IbkContainerFormat.ReadHeader(stream);
+            return header.Encrypted;
+        }
+        catch (InvalidDataException)
+        {
+            // La UI pregunta la contraseña solo con true. Un IBK ilegible (v1 cifrado,
+            // KDF fuera de rango, cabecera rota) se rechaza en ExtractAsync, que sí
+            // muestra el error. Aquí no se deriva ninguna clave.
+            return false;
+        }
     }
 
     /// <inheritdoc />
@@ -162,14 +183,17 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
         Directory.CreateDirectory(destinationDirectory);
 
-        string? payloadPath = null;
+        var createdFiles = new List<string>();
+        byte[]? key = null;
         try
         {
             await using var input = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
             var header = IbkContainerFormat.ReadHeader(input);
+            var archiveLength = input.Length;
+            EnsureFreeDiskSpace(destinationDirectory, 1);
 
-            payloadPath = Path.Combine(Path.GetTempPath(), $"ibk-extract-{Guid.NewGuid():N}.zst");
-
+            Stream payload = input;
+            IbkDecryptingStream? decrypt = null;
             if (header.Encrypted)
             {
                 if (string.IsNullOrEmpty(options.Password))
@@ -177,57 +201,37 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
                     throw new InvalidDataException("El contenedor está cifrado y se requiere una contraseña.");
                 }
 
-                var key = IbkContainerFormat.DeriveKey(options.Password, header.Salt, header.Iterations);
-                await using (var payload = new FileStream(payloadPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
-                {
-                    await IbkContainerFormat.CopyDecryptedAsync(input, payload, key, cancellationToken).ConfigureAwait(false);
-                }
-
-                CryptographicOperations.ZeroMemory(key);
+                key = IbkContainerFormat.DeriveKey(options.Password, header.Salt, header.Iterations);
+                decrypt = new IbkDecryptingStream(input, key, header.RawHeader);
+                payload = decrypt;
             }
-            else
+
+            try
             {
-                await using var payload = new FileStream(payloadPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-                await input.CopyToAsync(payload, cancellationToken).ConfigureAwait(false);
+                await using var zstd = new DecompressionStream(payload);
+                await using var reader = new TarReader(zstd, leaveOpen: true);
+                await ExtractEntriesAsync(reader, destinationDirectory, archiveLength, createdFiles, cancellationToken)
+                    .ConfigureAwait(false);
             }
-
-            await using var zstdInput = new FileStream(payloadPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-            await using var zstd = new DecompressionStream(zstdInput);
-            await using var reader = new TarReader(zstd, leaveOpen: true);
-
-            TarEntry? entry;
-            while ((entry = await reader.GetNextEntryAsync(copyData: true, cancellationToken).ConfigureAwait(false)) != null)
+            finally
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // Valida tipo y ruta antes de crear nada. Una entrada rechazada aborta
-                // y no deja archivos fuera del directorio de destino.
-                var destination = IbkExtractionGuard.ResolveSafeDestination(destinationDirectory, entry);
-                if (entry.EntryType == TarEntryType.Directory)
-                {
-                    IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, destination);
-                    continue;
-                }
-
-                var parent = Path.GetDirectoryName(destination);
-                if (!string.IsNullOrEmpty(parent))
-                {
-                    IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, parent);
-                }
-
-                IbkExtractionGuard.RejectReparsePoint(destination);
-                await using var destStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-                if (entry.DataStream != null)
-                {
-                    await entry.DataStream.CopyToAsync(destStream, cancellationToken).ConfigureAwait(false);
-                }
+                decrypt?.Dispose();
             }
+        }
+        catch
+        {
+            foreach (var path in createdFiles)
+            {
+                TryDelete(path);
+            }
+
+            throw;
         }
         finally
         {
-            if (payloadPath != null)
+            if (key != null)
             {
-                TryDelete(payloadPath);
+                CryptographicOperations.ZeroMemory(key);
             }
         }
     }
@@ -242,6 +246,94 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         >= 30 => 19,
         _ => 22
     };
+
+    private static async Task ExtractEntriesAsync(
+        TarReader reader,
+        string destinationDirectory,
+        long archiveLength,
+        List<string> createdFiles,
+        CancellationToken cancellationToken)
+    {
+        long extractedBytes = 0;
+        var entryCount = 0;
+        TarEntry? entry;
+        while ((entry = await reader.GetNextEntryAsync(copyData: false, cancellationToken).ConfigureAwait(false)) != null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Valida tipo y ruta antes de crear nada. Una entrada rechazada aborta
+            // y no deja archivos fuera del directorio de destino.
+            var destination = IbkExtractionGuard.ResolveSafeDestination(destinationDirectory, entry);
+
+            if (entryCount == IbkExtractionLimits.MaxEntryCount)
+            {
+                throw new InvalidDataException(
+                    $"El contenedor supera el máximo de {IbkExtractionLimits.MaxEntryCount} entradas.");
+            }
+
+            entryCount++;
+
+            if (entry.EntryType == TarEntryType.Directory)
+            {
+                IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, destination);
+                if (entry.DataStream != null)
+                {
+                    // copyData: false deja el cuerpo en el flujo; hay que consumirlo
+                    // para que la siguiente cabecera tar siga alineada.
+                    var directoryDeclared = entry.Length < 0 ? 0 : entry.Length;
+                    EnsureDeclaredFits(extractedBytes, directoryDeclared, archiveLength);
+                    var drained = await CopyBoundedAsync(
+                        entry.DataStream,
+                        Stream.Null,
+                        archiveLength,
+                        extractedBytes,
+                        cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        extractedBytes = checked(extractedBytes + Math.Max(directoryDeclared, drained));
+                    }
+                    catch (OverflowException)
+                    {
+                        throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
+                    }
+                }
+
+                continue;
+            }
+
+            var declared = entry.Length;
+            EnsureDeclaredFits(extractedBytes, declared, archiveLength);
+            if (declared > 0)
+            {
+                EnsureFreeDiskSpace(destinationDirectory, declared);
+            }
+
+            var parent = Path.GetDirectoryName(destination);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, parent);
+            }
+
+            IbkExtractionGuard.RejectReparsePoint(destination);
+            await using var destStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            createdFiles.Add(destination);
+            long written = 0;
+            if (entry.DataStream != null)
+            {
+                written = await CopyBoundedAsync(entry.DataStream, destStream, archiveLength, extractedBytes, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            try
+            {
+                extractedBytes = checked(extractedBytes + Math.Max(declared, written));
+            }
+            catch (OverflowException)
+            {
+                throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
+            }
+        }
+    }
 
     private static List<(string FilePath, string EntryName, long Length)> CollectFiles(IReadOnlyList<string> inputPaths)
     {
@@ -327,7 +419,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
 
     private static async Task WriteZstdTarAsync(
         List<(string FilePath, string EntryName, long Length)> files,
-        string payloadPath,
+        Stream payload,
         int quality,
         CancellationToken cancellationToken,
         IProgress<CompressionProgress>? progress,
@@ -335,8 +427,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         int totalFiles)
     {
         var level = MapQualityToZstdLevel(quality);
-        await using var payload = new FileStream(payloadPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-        await using var zstd = new CompressionStream(payload, level);
+        await using var zstd = new CompressionStream(payload, level, leaveOpen: true);
         await using var tar = new TarWriter(zstd, leaveOpen: true);
 
         long bytesProcessed = 0;
@@ -356,6 +447,142 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             processedCount++;
             var overall = totalBytes > 0 ? 0.05 + (0.80 * bytesProcessed / totalBytes) : 0.85;
             progress?.Report(new CompressionProgress(file.EntryName, 1.0, overall, processedCount, totalFiles));
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private static async Task<long> CopyBoundedAsync(
+        Stream source,
+        Stream destination,
+        long archiveLength,
+        long extractedBytes,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        long written = 0;
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return written;
+            }
+
+            long projected;
+            try
+            {
+                projected = checked(extractedBytes + written + read);
+            }
+            catch (OverflowException)
+            {
+                throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
+            }
+
+            EnsureWithinBudget(projected, archiveLength);
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                written = checked(written + read);
+            }
+            catch (OverflowException)
+            {
+                throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
+            }
+        }
+    }
+
+    private static void EnsureDeclaredFits(long already, long declared, long archiveLength)
+    {
+        if (declared < 0)
+        {
+            throw new InvalidDataException("Tamaño de entrada IBK inválido.");
+        }
+
+        long projected;
+        try
+        {
+            projected = checked(already + declared);
+        }
+        catch (OverflowException)
+        {
+            throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
+        }
+
+        EnsureWithinBudget(projected, archiveLength);
+    }
+
+    private static void EnsureWithinBudget(long projectedBytes, long archiveLength)
+    {
+        if (projectedBytes > IbkExtractionLimits.MaxExtractedBytes)
+        {
+            throw new InvalidDataException(
+                $"El contenedor supera el máximo de {IbkExtractionLimits.MaxExtractedBytes} bytes extraídos.");
+        }
+
+        if (archiveLength <= 0)
+        {
+            return;
+        }
+
+        long maxByRatio;
+        try
+        {
+            maxByRatio = checked(archiveLength * IbkExtractionLimits.MaxExpansionRatio);
+        }
+        catch (OverflowException)
+        {
+            maxByRatio = long.MaxValue;
+        }
+
+        if (projectedBytes > maxByRatio)
+        {
+            throw new InvalidDataException(
+                $"El contenedor expande más de {IbkExtractionLimits.MaxExpansionRatio} veces su tamaño. Extracción cancelada.");
+        }
+    }
+
+    private static void EnsureFreeDiskSpace(string directory, long bytesRequired)
+    {
+        if (bytesRequired < 0)
+        {
+            throw new InvalidDataException("Tamaño de entrada IBK inválido.");
+        }
+
+        if (!TryGetFreeSpace(directory, out var freeBytes))
+        {
+            return;
+        }
+
+        if (freeBytes < bytesRequired)
+        {
+            throw new IOException(
+                $"Espacio en disco insuficiente para extraer el contenedor IBK: se necesitan {bytesRequired} bytes y hay {freeBytes} libres.");
+        }
+    }
+
+    private static bool TryGetFreeSpace(string directory, out long freeBytes)
+    {
+        freeBytes = 0;
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(directory));
+            if (string.IsNullOrEmpty(root))
+            {
+                return false;
+            }
+
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady)
+            {
+                return false;
+            }
+
+            freeBytes = drive.AvailableFreeSpace;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

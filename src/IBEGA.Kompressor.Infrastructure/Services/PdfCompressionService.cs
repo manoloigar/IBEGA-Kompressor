@@ -80,38 +80,6 @@ public sealed class PdfCompressionService : ICompressionService
                 ConsiderCandidate(flateCandidate, inputInfo.Length, ref bestPath, ref bestSize);
             }
 
-            if (inputInfo.Length > 32L * 1024 * 1024)
-            {
-                ClosePdf(ref document, ref source, ref inputStream);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (bestPath == null)
-                {
-                    TryDelete(outputPath);
-                    TryDelete(flateCandidate);
-                    TryDelete(rebuiltCandidate);
-                    return CompressionResult.Skipped(
-                        "El PDF no se redujo. Sus imágenes ya están muy comprimidas y no hubo una versión más pequeña.",
-                        inputInfo.Length);
-                }
-
-                if (!string.Equals(bestPath, outputPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Copy(bestPath, outputPath, overwrite: true);
-                }
-
-                TryDelete(flateCandidate);
-                TryDelete(rebuiltCandidate);
-                var largeOutputSize = new FileInfo(outputPath).Length;
-                progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
-                return CompressionResult.Successful(
-                    outputPath,
-                    inputInfo.Length,
-                    largeOutputSize,
-                    string.Empty,
-                    string.Empty,
-                    TimeSpan.Zero);
-            }
-
             try
             {
                 inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
