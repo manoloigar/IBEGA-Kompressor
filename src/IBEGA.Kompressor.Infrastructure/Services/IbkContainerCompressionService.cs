@@ -194,31 +194,23 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             while ((entry = await reader.GetNextEntryAsync(copyData: true, cancellationToken).ConfigureAwait(false)) != null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var relative = entry.Name.Replace('\\', '/');
-                if (relative.StartsWith("../", StringComparison.Ordinal) || relative.Contains("/../", StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException($"Ruta insegura en el contenedor: {relative}");
-                }
 
-                var destination = Path.GetFullPath(Path.Combine(destinationDirectory, relative.Replace('/', Path.DirectorySeparatorChar)));
-                var destRoot = Path.GetFullPath(destinationDirectory);
-                if (!destination.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException($"Ruta insegura en el contenedor: {relative}");
-                }
-
+                // Valida tipo y ruta antes de crear nada. Una entrada rechazada aborta
+                // y no deja archivos fuera del directorio de destino.
+                var destination = IbkExtractionGuard.ResolveSafeDestination(destinationDirectory, entry);
                 if (entry.EntryType == TarEntryType.Directory)
                 {
-                    Directory.CreateDirectory(destination);
+                    IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, destination);
                     continue;
                 }
 
-                var dir = Path.GetDirectoryName(destination);
-                if (!string.IsNullOrEmpty(dir))
+                var parent = Path.GetDirectoryName(destination);
+                if (!string.IsNullOrEmpty(parent))
                 {
-                    Directory.CreateDirectory(dir);
+                    IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, parent);
                 }
 
+                IbkExtractionGuard.RejectReparsePoint(destination);
                 await using var destStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
                 if (entry.DataStream != null)
                 {
