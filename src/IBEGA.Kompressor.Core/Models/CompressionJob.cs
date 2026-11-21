@@ -16,6 +16,13 @@ public sealed class CompressionJob : INotifyPropertyChanged
     private string? _currentFileProcessing;
     private double _currentFileProgress;
     private long _compressedSizeBytes;
+    private int? _estimatedSavingsPercent;
+
+    /// <summary>
+    /// Contexto de la interfaz. Si hay uno, los avisos de cambio se publican ahí
+    /// para que la lista no reciba eventos desde un hilo del lote.
+    /// </summary>
+    public static SynchronizationContext? NotificationContext { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -70,17 +77,31 @@ public sealed class CompressionJob : INotifyPropertyChanged
         set => SetProperty(ref _compressedSizeBytes, value);
     }
 
-    /// <summary>Texto de estado para la lista (ahorro, omisión o error).</summary>
+    /// <summary>Ahorro previsto (0-90) antes de comprimir. Null si aún no se calculó.</summary>
+    public int? EstimatedSavingsPercent
+    {
+        get => _estimatedSavingsPercent;
+        set => SetProperty(ref _estimatedSavingsPercent, value);
+    }
+
+    /// <summary>Texto de estado para la lista (estimación, ahorro real, omisión o error).</summary>
     public string StatusDetail
     {
         get
         {
+            if (Status == CompressionJobStatus.Pending && EstimatedSavingsPercent is int estimate)
+            {
+                return OriginalSizeBytes > 0
+                    ? $"Ahorro estimado ~{estimate}% · {FormatBytes(OriginalSizeBytes)}"
+                    : $"Ahorro estimado ~{estimate}%";
+            }
+
             return Status switch
             {
                 CompressionJobStatus.Completed when CompressedSizeBytes > 0 && OriginalSizeBytes > 0
-                    => $"{Math.Round((1.0 - (double)CompressedSizeBytes / OriginalSizeBytes) * 100, 0)}% menos · {FormatBytes(CompressedSizeBytes)}",
+                    => $"Ahorro real {Math.Round((1.0 - (double)CompressedSizeBytes / OriginalSizeBytes) * 100, 0)}% · {FormatBytes(CompressedSizeBytes)}",
                 CompressionJobStatus.Skipped => string.IsNullOrWhiteSpace(ErrorMessage)
-                    ? "Sin ahorro; se conservó el original"
+                    ? "Sin mejora"
                     : ErrorMessage,
                 CompressionJobStatus.Failed => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : ErrorMessage,
                 CompressionJobStatus.Cancelled => "Cancelado",
@@ -127,11 +148,38 @@ public sealed class CompressionJob : INotifyPropertyChanged
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-        if (propertyName is nameof(Status) or nameof(ErrorMessage) or nameof(CompressedSizeBytes) or nameof(OriginalSizeBytes))
+        Notify(propertyName);
+    }
+
+    private void Notify(string? propertyName)
+    {
+        var handler = PropertyChanged;
+        if (handler == null || propertyName == null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusDetail)));
+            return;
         }
+
+        void Raise()
+        {
+            handler(this, new PropertyChangedEventArgs(propertyName));
+            if (propertyName is nameof(Status)
+                or nameof(ErrorMessage)
+                or nameof(CompressedSizeBytes)
+                or nameof(OriginalSizeBytes)
+                or nameof(EstimatedSavingsPercent))
+            {
+                handler(this, new PropertyChangedEventArgs(nameof(StatusDetail)));
+            }
+        }
+
+        var context = NotificationContext;
+        if (context != null && context != SynchronizationContext.Current)
+        {
+            context.Post(_ => Raise(), null);
+            return;
+        }
+
+        Raise();
     }
 
     private static string FormatBytes(long bytes)

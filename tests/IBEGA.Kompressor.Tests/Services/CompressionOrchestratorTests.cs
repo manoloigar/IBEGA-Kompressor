@@ -181,6 +181,29 @@ public sealed class CompressionOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessAsync_ParallelSameOutputName_DoesNotCollide()
+    {
+        var output = Path.Combine(_outputDir, "mismo_compressed.txt");
+        var job1 = new CompressionJob
+        {
+            InputPaths = [CreateTestFile("uno.txt", "uno")],
+            OutputPath = output
+        };
+        var job2 = new CompressionJob
+        {
+            InputPaths = [CreateTestFile("dos.txt", "dos")],
+            OutputPath = output
+        };
+
+        var results = await Task.WhenAll(_sut.ProcessAsync(job1), _sut.ProcessAsync(job2));
+
+        Assert.All(results, result => Assert.True(result.Success, result.ErrorMessage));
+        Assert.NotEqual(job1.OutputPath, job2.OutputPath);
+        Assert.Equal("uno", await File.ReadAllTextAsync(job1.OutputPath));
+        Assert.Equal("dos", await File.ReadAllTextAsync(job2.OutputPath));
+    }
+
+    [Fact]
     public async Task ProcessAsync_CreatesOutputDirectory()
     {
         // Arrange

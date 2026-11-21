@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.App.ViewModels;
@@ -15,6 +16,7 @@ public partial class MainViewModel : ObservableObject
     private readonly ISettingsService _settingsService;
     private readonly IArchiveContainerService _archiveService;
     private CancellationTokenSource? _cts;
+    private int _uiEpoch;
 
     public ObservableCollection<CompressionJob> Jobs { get; } = [];
 
@@ -88,6 +90,14 @@ public partial class MainViewModel : ObservableObject
                 _settingsService.DefaultQuality = CompressionOptions.QualityFromPower(CurrentPower);
                 _ = _settingsService.SaveAsync();
                 OnPropertyChanged(nameof(PowerDescription));
+                if (!IsProcessing)
+                {
+                    ApplySavingsEstimates();
+                    if (Jobs.Count > 0)
+                    {
+                        StatusMessage = BuildQueueStatus();
+                    }
+                }
             }
         }
     }
@@ -187,23 +197,59 @@ public partial class MainViewModel : ObservableObject
         }
         else
         {
-            var filePath = toCompress[0];
-            var fileName = Path.GetFileNameWithoutExtension(filePath);
-            var extension = CompressedOutputExtension(filePath);
-            var outputPath = GetAvailableOutputPath(
-                Path.Combine(outputDirectory, $"{fileName}_compressed{extension}"));
-
-            Jobs.Add(new CompressionJob
-            {
-                InputPaths = new[] { filePath },
-                OutputPath = outputPath
-            });
+            QueueSingleFile(toCompress[0], outputDirectory);
         }
 
-        TotalCount = Jobs.Count;
-        StatusMessage = $"{Jobs.Count} trabajo(s) en cola.";
-        CompressAllCommand.NotifyCanExecuteChanged();
-        ClearCommand.NotifyCanExecuteChanged();
+        FinishQueue();
+    }
+
+    /// <summary>
+    /// Encola las rutas recibidas al arrancar (archivos sueltos y carpetas),
+    /// cada una como su propio trabajo.
+    /// </summary>
+    public Task EnqueueShellPathsAsync(IReadOnlyList<string> paths)
+    {
+        var added = false;
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(path);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+
+            if (Directory.Exists(full))
+            {
+                var before = Jobs.Count;
+                AddFolder(full, OutputDirectoryFor(full));
+                added |= Jobs.Count > before;
+                continue;
+            }
+
+            if (!File.Exists(full))
+            {
+                continue;
+            }
+
+            QueueSingleFile(full, OutputDirectoryFor(full));
+            added = true;
+        }
+
+        if (added)
+        {
+            FinishQueue();
+        }
+
+        return Task.CompletedTask;
     }
 
     public void AddFolder(string folderPath, string outputDirectory)
@@ -223,10 +269,80 @@ public partial class MainViewModel : ObservableObject
             OutputPath = outputPath
         });
 
+        FinishQueue();
+    }
+
+    private void QueueSingleFile(string filePath, string outputDirectory)
+    {
+        SetOutputDirectoryIfEmpty(outputDirectory);
+        var fileName = Path.GetFileNameWithoutExtension(filePath);
+        var extension = CompressedOutputExtension(filePath);
+        var outputPath = GetAvailableOutputPath(
+            Path.Combine(outputDirectory, $"{fileName}_compressed{extension}"));
+
+        Jobs.Add(new CompressionJob
+        {
+            InputPaths = new[] { filePath },
+            OutputPath = outputPath
+        });
+    }
+
+    private string OutputDirectoryFor(string path)
+    {
+        if (!string.IsNullOrWhiteSpace(OutputDirectory))
+        {
+            return OutputDirectory;
+        }
+
+        var configured = _settingsService.OutputDirectory;
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            OutputDirectory = configured;
+            return configured;
+        }
+
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(parent))
+        {
+            return parent;
+        }
+
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
+    private void FinishQueue()
+    {
+        ApplySavingsEstimates();
         TotalCount = Jobs.Count;
-        StatusMessage = $"{Jobs.Count} trabajo(s) en cola.";
+        StatusMessage = BuildQueueStatus();
         CompressAllCommand.NotifyCanExecuteChanged();
         ClearCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ApplySavingsEstimates()
+    {
+        foreach (var job in Jobs)
+        {
+            if (job.Status != CompressionJobStatus.Pending)
+            {
+                continue;
+            }
+
+            if (job.OriginalSizeBytes <= 0)
+            {
+                job.OriginalSizeBytes = SavingsEstimator.MeasureBytes(job.InputPaths);
+            }
+
+            job.EstimatedSavingsPercent = SavingsEstimator.EstimatePercent(job.InputPaths, CurrentPower);
+        }
+    }
+
+    private string BuildQueueStatus()
+    {
+        var percent = SavingsEstimator.EstimatePercent(
+            Jobs.SelectMany(job => job.InputPaths),
+            CurrentPower);
+        return $"{Jobs.Count} trabajo(s) en cola. Ahorro estimado ~{percent}%.";
     }
 
     private void SetOutputDirectoryIfEmpty(string outputDirectory)
@@ -268,24 +384,12 @@ public partial class MainViewModel : ObservableObject
         return extension;
     }
 
-    private static string GetAvailableOutputPath(string outputPath)
+    private string GetAvailableOutputPath(string outputPath)
     {
-        if (!File.Exists(outputPath)) return outputPath;
-
-        var directory = Path.GetDirectoryName(outputPath) ?? string.Empty;
-        var fileName = Path.GetFileNameWithoutExtension(outputPath);
-        var extension = Path.GetExtension(outputPath);
-        var counter = 1;
-        string candidate;
-
-        do
-        {
-            candidate = Path.Combine(directory, $"{fileName}_{counter}{extension}");
-            counter++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
+        return OutputPathAllocator.NextAvailable(
+            outputPath,
+            candidate => File.Exists(candidate)
+                || Jobs.Any(job => string.Equals(job.OutputPath, candidate, StringComparison.OrdinalIgnoreCase)));
     }
 
     [RelayCommand(CanExecute = nameof(CanCompress))]
@@ -303,38 +407,75 @@ public partial class MainViewModel : ObservableObject
         CompletedCount = 0;
         TotalCount = Jobs.Count;
         _cts = new CancellationTokenSource();
+        var ui = SynchronizationContext.Current;
+        var previousNotifications = CompressionJob.NotificationContext;
+        CompressionJob.NotificationContext = ui;
 
         var options = CompressionOptions.FromQuality(
             _settingsService.DefaultQuality,
             ProtectWithPassword ? Password : null);
+        var jobs = Jobs.ToArray();
+        var degree = CompressionBatch.DegreeOfParallelism(Environment.ProcessorCount);
+        var completed = 0;
+        var epoch = Interlocked.Increment(ref _uiEpoch);
 
         try
         {
-            for (var i = 0; i < Jobs.Count; i++)
-            {
-                var job = Jobs[i];
-
-                if (_cts.Token.IsCancellationRequested) break;
-
-                StatusMessage = $"Comprimiendo: {job.FileName}";
-
-                var progress = new Progress<double>(p =>
+            StatusMessage = "Comprimiendo…";
+            var batchResults = await CompressionBatch.RunAsync(
+                jobs,
+                async (job, token, progress) =>
                 {
-                    var jobProgress = (i + p) / Jobs.Count;
-                    OverallProgress = jobProgress;
-                });
+                    if (ui != null)
+                    {
+                        ui.Post(_ =>
+                        {
+                            if (epoch == Volatile.Read(ref _uiEpoch))
+                            {
+                                StatusMessage = $"Comprimiendo: {job.FileName}";
+                            }
+                        }, null);
+                    }
 
-                var result = await _orchestrator.ProcessAsync(
-                    job,
-                    options,
-                    _cts.Token,
-                    progress);
+                    var result = await _orchestrator.ProcessAsync(job, options, token, progress);
+                    job.CompressedSizeBytes = result.CompressedSizeBytes;
+                    var done = Interlocked.Increment(ref completed);
+                    if (ui != null)
+                    {
+                        ui.Post(_ => CompletedCount = Math.Max(CompletedCount, done), null);
+                    }
+                    else
+                    {
+                        CompletedCount = done;
+                    }
 
-                job.CompressedSizeBytes = result.CompressedSizeBytes;
+                    return result;
+                },
+                _cts.Token,
+                degree,
+                new Progress<double>(value => OverallProgress = value));
+
+            foreach (var result in batchResults)
+            {
                 Results.Add(result);
-                CompletedCount = i + 1;
             }
 
+            CompletedCount = Math.Max(CompletedCount, batchResults.Count);
+            if (_cts.Token.IsCancellationRequested)
+            {
+                foreach (var job in jobs)
+                {
+                    if (job.Status is CompressionJobStatus.Pending
+                        or CompressionJobStatus.Categorizing
+                        or CompressionJobStatus.Compressing)
+                    {
+                        job.Status = CompressionJobStatus.Cancelled;
+                        job.ErrorMessage = "Operación cancelada por el usuario.";
+                    }
+                }
+            }
+
+            Interlocked.Increment(ref _uiEpoch);
             StatusMessage = _cts.Token.IsCancellationRequested
                 ? "Operación cancelada."
                 : BuildCompletionSummary();
@@ -348,10 +489,12 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            Interlocked.Increment(ref _uiEpoch);
             StatusMessage = $"Error: {ex.Message}";
         }
         finally
         {
+            CompressionJob.NotificationContext = previousNotifications;
             IsProcessing = false;
             OverallProgress = 1.0;
             _cts?.Dispose();
@@ -367,12 +510,14 @@ public partial class MainViewModel : ObservableObject
         var compressed = Results.Where(r => r.Success).Sum(r => r.CompressedSizeBytes);
         if (success == 0)
         {
-            return $"Sin archivos reducidos. Omitidos: {skipped}.";
+            return skipped > 0
+                ? $"Sin mejora: {skipped} archivo(s)."
+                : "Sin archivos reducidos. Omitidos: 0.";
         }
 
         var saved = original - compressed;
         var percent = original > 0 ? (double)saved / original * 100 : 0;
-        return $"Listo: {success} archivo(s). Ahorro {percent:0.#}% ({FormatBytes(saved)}).";
+        return $"Listo: {success} archivo(s). Ahorro real {percent:0.#}% ({FormatBytes(saved)}).";
     }
 
     private static string FormatBytes(long bytes)
