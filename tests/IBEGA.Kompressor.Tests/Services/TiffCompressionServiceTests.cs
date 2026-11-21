@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using IBEGA.Kompressor.Core.Models;
@@ -87,6 +88,26 @@ public sealed class TiffCompressionServiceTests : IDisposable
         Assert.Equal(48u, first.PixelHeight);
         Assert.Equal(40u, second.PixelWidth);
         Assert.Equal(80u, second.PixelHeight);
+    }
+
+    [Fact]
+    public void DeflateWriter_RoundTripsEveryPageAndShrinks()
+    {
+        var first = new byte[32 * 24 * 3];
+        Array.Fill(first, (byte)20);
+        var second = new byte[16 * 40 * 3];
+        Array.Fill(second, (byte)200);
+        var file = TiffDeflateWriter.Write(
+        [
+            new TiffDeflateWriter.Page(32, 24, first),
+            new TiffDeflateWriter.Page(16, 40, second)
+        ]);
+
+        Assert.True(file.Length < first.Length + second.Length);
+        var pages = InflateDeflatePages(file);
+        Assert.Equal([(32, 24), (16, 40)], pages.Select(page => (page.Width, page.Height)).ToArray());
+        Assert.Equal(first, pages[0].Rgb);
+        Assert.Equal(second, pages[1].Rgb);
     }
 
     [Fact]
@@ -192,6 +213,44 @@ public sealed class TiffCompressionServiceTests : IDisposable
             var next = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(entry, 4));
             pages.Add(((int)(width & 0xFFFF), (int)(height & 0xFFFF), file[strip]));
             offset = next;
+        }
+
+        return pages;
+    }
+
+    private static List<(int Width, int Height, byte[] Rgb)> InflateDeflatePages(byte[] file)
+    {
+        var pages = new List<(int Width, int Height, byte[] Rgb)>();
+        var offset = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(4, 4));
+        while (offset != 0)
+        {
+            var count = BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(offset, 2));
+            var entry = offset + 2;
+            uint width = 0;
+            uint height = 0;
+            uint strip = 0;
+            uint stripLength = 0;
+            ushort compression = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var tag = BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(entry, 2));
+                var value = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(entry + 8, 4));
+                if (tag == 256) width = value & 0xFFFF;
+                if (tag == 257) height = value & 0xFFFF;
+                if (tag == 259) compression = (ushort)value;
+                if (tag == 273) strip = value;
+                if (tag == 279) stripLength = value;
+                entry += 12;
+            }
+
+            Assert.Equal((ushort)8, compression);
+            using var input = new MemoryStream(file, (int)strip, (int)stripLength, writable: false);
+            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+            var rgb = new byte[width * height * 3];
+            var read = zlib.ReadAtLeast(rgb, rgb.Length, throwOnEndOfStream: true);
+            Assert.Equal(rgb.Length, read);
+            pages.Add(((int)width, (int)height, rgb));
+            offset = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(entry, 4));
         }
 
         return pages;

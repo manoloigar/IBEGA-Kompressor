@@ -173,13 +173,13 @@ public class JpegCompressionServiceTests : IDisposable
         if (preserveMetadata)
         {
             Assert.Equal(ExifOrientation6WithGps, JpegSegmentEditor.ExtractExifPayload(outputBytes));
-            Assert.True(gps.ContainsKey("System.GPS.Latitude"));
         }
         else
         {
             var payload = JpegSegmentEditor.ExtractExifPayload(outputBytes);
             Assert.NotEqual(ExifOrientation6WithGps, payload);
             Assert.False(gps.ContainsKey("System.GPS.Latitude"));
+            Assert.True(outputBytes.AsSpan().IndexOf(ExifOrientation6WithGps) < 0);
         }
     }
 

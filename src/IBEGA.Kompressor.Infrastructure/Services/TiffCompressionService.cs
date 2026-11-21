@@ -1,4 +1,3 @@
-using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -13,12 +12,6 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 /// </summary>
 public sealed class TiffCompressionService : ICompressionService, IOutputFormatRewrite
 {
-    private static readonly TiffCompressionMode[] CompressionModes =
-    [
-        TiffCompressionMode.Zip,
-        TiffCompressionMode.Lzw
-    ];
-
     public FileCategory SupportedCategory => FileCategory.Image;
 
     public string OutputExtension => ".tif";
@@ -72,7 +65,15 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
                     throw new InvalidDataException("El TIFF no contiene páginas.");
                 }
 
-                await EncodeAllFramesAsync(decoder, outputStream, frameCount, cancellationToken);
+                var pages = await ReadPagesAsync(decoder, frameCount, cancellationToken);
+                var encoded = TiffDeflateWriter.Write(pages);
+                outputStream.Size = 0;
+                outputStream.Seek(0);
+                using var writer = new DataWriter(outputStream);
+                writer.WriteBytes(encoded);
+                await writer.StoreAsync();
+                writer.DetachStream();
+                outputStream.Size = (ulong)encoded.Length;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -129,62 +130,39 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
                || string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task EncodeAllFramesAsync(
+    private static async Task<TiffDeflateWriter.Page[]> ReadPagesAsync(
         BitmapDecoder decoder,
-        IRandomAccessStream outputStream,
         uint frameCount,
         CancellationToken cancellationToken)
     {
-        Exception? lastError = null;
-        foreach (var mode in CompressionModes)
-        {
-            try
-            {
-                outputStream.Size = 0;
-                outputStream.Seek(0);
-                await EncodeAsync(decoder, outputStream, frameCount, mode, cancellationToken);
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-            }
-        }
-
-        throw lastError ?? new InvalidOperationException("No se pudo recodificar el TIFF.");
-    }
-
-    private static async Task EncodeAsync(
-        BitmapDecoder decoder,
-        IRandomAccessStream outputStream,
-        uint frameCount,
-        TiffCompressionMode mode,
-        CancellationToken cancellationToken)
-    {
-        var encodingOptions = new BitmapPropertySet
-        {
-            ["TiffCompressionMethod"] = new BitmapTypedValue((byte)mode, PropertyType.UInt8)
-        };
-
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.TiffEncoderId, outputStream, encodingOptions);
+        var pages = new TiffDeflateWriter.Page[frameCount];
         for (uint index = 0; index < frameCount; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var frame = await decoder.GetFrameAsync(index);
             using var decoded = await frame.GetSoftwareBitmapAsync();
             using var bitmap = SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
-            encoder.SetSoftwareBitmap(bitmap);
-            if (index + 1 < frameCount)
+            var byteCount = bitmap.PixelWidth * bitmap.PixelHeight * 4;
+            var buffer = new global::Windows.Storage.Streams.Buffer((uint)byteCount);
+            bitmap.CopyToBuffer(buffer);
+            var bgra = new byte[buffer.Length];
+            using (var reader = DataReader.FromBuffer(buffer))
             {
-                await encoder.GoToNextFrameAsync(encodingOptions);
+                reader.ReadBytes(bgra);
             }
+
+            var rgb = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 3];
+            for (int source = 0, target = 0; source + 3 < bgra.Length; source += 4)
+            {
+                rgb[target++] = bgra[source + 2];
+                rgb[target++] = bgra[source + 1];
+                rgb[target++] = bgra[source];
+            }
+
+            pages[index] = new TiffDeflateWriter.Page(bitmap.PixelWidth, bitmap.PixelHeight, rgb);
         }
 
-        await encoder.FlushAsync();
+        return pages;
     }
 
     private static async Task<uint> CountFramesAsync(string path)
