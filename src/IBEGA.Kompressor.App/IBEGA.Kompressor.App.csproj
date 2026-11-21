@@ -21,7 +21,6 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <EnableMsixTooling>true</EnableMsixTooling>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
-    <Version>1.0.1</Version>
     <Product>IBEGA Kompressor</Product>
     <Company>IBEGA Development</Company>
     <Authors>IBEGA Development</Authors>
