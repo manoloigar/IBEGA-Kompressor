@@ -8,6 +8,7 @@ public sealed class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsService _settingsService;
     private readonly MainViewModel _mainViewModel;
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
 
     public SettingsViewModel(ISettingsService settingsService, MainViewModel mainViewModel)
     {
@@ -44,7 +45,7 @@ public sealed class SettingsViewModel : ObservableObject
             {
                 _mainViewModel.PowerIndex = value;
                 _settingsService.DefaultQuality = CompressionOptions.QualityFromPower(_mainViewModel.CurrentPower);
-                _ = _settingsService.SaveAsync();
+                QueueSave();
             }
         }
     }
@@ -58,7 +59,7 @@ public sealed class SettingsViewModel : ObservableObject
             if (SetProperty(ref _openOutputFolderWhenDone, value))
             {
                 _settingsService.OpenOutputFolderWhenDone = value;
-                _ = _settingsService.SaveAsync();
+                QueueSave();
             }
         }
     }
@@ -84,6 +85,50 @@ public sealed class SettingsViewModel : ObservableObject
         {
             _openOutputFolderWhenDone = openFolder;
             OnPropertyChanged(nameof(OpenOutputFolderWhenDone));
+        }
+    }
+
+    /// <summary>
+    /// Las propiedades pueden cambiar varias veces seguidas. Las escrituras entran de una en una
+    /// para no pisarse el archivo de ajustes.
+    /// </summary>
+    private void QueueSave()
+    {
+        _ = SaveInOrderAsync();
+    }
+
+    private async Task SaveInOrderAsync()
+    {
+        await _saveLock.WaitAsync().ConfigureAwait(true);
+        Exception? error = null;
+        try
+        {
+            await _settingsService.SaveAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+        }
+        finally
+        {
+            _saveLock.Release();
+        }
+
+        if (error is null)
+        {
+            return;
+        }
+
+        StartupLog.Write(error, "SettingsViewModel.Save");
+        try
+        {
+            UserNotice.Show(
+                "No se pudieron guardar los ajustes.\n\n" + error.Message,
+                NoticeKind.Warning);
+        }
+        catch (Exception noticeEx)
+        {
+            StartupLog.Write(noticeEx, "SettingsViewModel notice");
         }
     }
 }

@@ -23,6 +23,12 @@ public static class Program
         {
             StartupLog.Write("InitializeComWrappers");
             ComWrappersSupport.InitializeComWrappers();
+            if (SingleInstance.RedirectSecondaryInstance())
+            {
+                StartupLog.Write("secondary instance redirected");
+                return;
+            }
+
             StartupLog.Write("Application.Start");
             Application.Start(p =>
             {
@@ -47,6 +53,17 @@ public static class Program
         catch (Exception ex)
         {
             StartupLog.Write(ex, "Main");
+            try
+            {
+                UserNotice.Show(
+                    "IBEGA Kompressor no pudo iniciar y se va a cerrar.\n\n" + ex.Message,
+                    NoticeKind.Error);
+            }
+            catch
+            {
+                // The original failure is rethrown below.
+            }
+
             throw;
         }
     }
