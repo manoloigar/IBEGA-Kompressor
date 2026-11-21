@@ -80,30 +80,46 @@ public sealed class PdfCompressionService : ICompressionService
                 ConsiderCandidate(flateCandidate, inputInfo.Length, ref bestPath, ref bestSize);
             }
 
+            // Importar página por página tira marcadores, formulario, adjuntos
+            // y rótulos. Si el catálogo los trae, solo vale el camino que reescribe
+            // los objetos, o el original cuando ese camino no ahorra.
+            var keepStructure = false;
             try
             {
-                inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-                source = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
-                document = new PdfDocument();
-                ApplyCompressionOptions(document, options.Quality);
-                document.Version = source.Version;
-
-                foreach (var page in source.Pages)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    document.AddPage(page);
-                }
-
-                if (document.PageCount > 0)
-                {
-                    document.Save(rebuiltCandidate);
-                    ClosePdf(ref document, ref source, ref inputStream);
-                    ConsiderCandidate(rebuiltCandidate, inputInfo.Length, ref bestPath, ref bestSize);
-                }
+                keepStructure = PdfDocumentStructure.CatalogKeepsDocumentStructure(File.ReadAllBytes(inputPath));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                ClosePdf(ref document, ref source, ref inputStream);
+                keepStructure = false;
+            }
+
+            if (!keepStructure)
+            {
+                try
+                {
+                    inputStream = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+                    source = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
+                    document = new PdfDocument();
+                    ApplyCompressionOptions(document, options.Quality);
+                    document.Version = source.Version;
+
+                    foreach (var page in source.Pages)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        document.AddPage(page);
+                    }
+
+                    if (document.PageCount > 0)
+                    {
+                        document.Save(rebuiltCandidate);
+                        ClosePdf(ref document, ref source, ref inputStream);
+                        ConsiderCandidate(rebuiltCandidate, inputInfo.Length, ref bestPath, ref bestSize);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    ClosePdf(ref document, ref source, ref inputStream);
+                }
             }
 
             ClosePdf(ref document, ref source, ref inputStream);

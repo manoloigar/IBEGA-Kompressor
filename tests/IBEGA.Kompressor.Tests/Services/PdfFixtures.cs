@@ -119,6 +119,86 @@ internal static class PdfFixtures
         output.Write(xref);
     }
 
+    public static void WriteCompactLengthSyntax(string path)
+    {
+        var content = Encoding.ASCII.GetBytes(new string('Q', 24000));
+        var side = Encoding.ASCII.GetBytes(new string('Z', 8000));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + ">>", content)),
+                (5, 0, StreamBytes(5, 0, "<< /Length 6 0 R>>", side)),
+                (6, 0, ObjectBytes(6, 0, side.Length.ToString(CultureInfo.InvariantCulture))),
+                (7, 0, StreamBytes(7, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + "/Subtype /XML>>", content))
+            ],
+            "/Root 1 0 R");
+    }
+
+    public static void WriteBookmarksFormAndAttachment(string path)
+    {
+        var content = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("Párrafo de un informe exportado. ", 800)));
+        var attachment = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("nota adjunta ", 400)));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /AcroForm 7 0 R /Names 9 0 R /PageLabels 11 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [8 0 R] >>")),
+                (4, 0, StreamBytes(4, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + ">>", content)),
+                (5, 0, ObjectBytes(5, 0, "<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>")),
+                (6, 0, ObjectBytes(6, 0, "<< /Title (Marcador IBEGA) /Parent 5 0 R /Dest [ 3 0 R /Fit ] >>")),
+                (7, 0, ObjectBytes(7, 0, "<< /Fields [ 8 0 R ] /NeedAppearances true >>")),
+                (8, 0, ObjectBytes(8, 0, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Campo IBEGA) /Rect [ 40 40 200 60 ] /P 3 0 R >>")),
+                (9, 0, ObjectBytes(9, 0, "<< /EmbeddedFiles 10 0 R >>")),
+                (10, 0, ObjectBytes(10, 0, "<< /Names [ (notas.txt) 12 0 R ] >>")),
+                (11, 0, ObjectBytes(11, 0, "<< /Nums [ 0 << /S /D >> ] >>")),
+                (12, 0, ObjectBytes(12, 0, "<< /Type /Filespec /F (notas.txt) /EF << /F 13 0 R >> >>")),
+                (13, 0, StreamBytes(13, 0, "<< /Type /EmbeddedFile/Subtype /XML/Length " + attachment.Length.ToString(CultureInfo.InvariantCulture) + ">>", attachment)),
+                (14, 0, ObjectBytes(14, 0, "<< /Creator (Microsoft Word) /Producer (Microsoft Word) /Title (Informe) >>"))
+            ],
+            "/Root 1 0 R /Info 14 0 R");
+    }
+
+    public static void WriteTwentyPageReport(string path)
+    {
+        var paragraph = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("Texto de la página del informe. ", 120)));
+        var objects = new List<(int Number, int Generation, byte[] Bytes)>();
+        var kids = new StringBuilder();
+        for (var page = 0; page < 20; page++)
+        {
+            var pageNumber = 3 + page;
+            var contentNumber = 23 + page;
+            if (page > 0)
+            {
+                kids.Append(' ');
+            }
+
+            kids.Append(pageNumber.ToString(CultureInfo.InvariantCulture));
+            kids.Append(" 0 R");
+            objects.Add((pageNumber, 0, ObjectBytes(
+                pageNumber,
+                0,
+                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contentNumber.ToString(CultureInfo.InvariantCulture)} 0 R >>")));
+            objects.Add((contentNumber, 0, StreamBytes(
+                contentNumber,
+                0,
+                "<< /Length " + paragraph.Length.ToString(CultureInfo.InvariantCulture) + ">>",
+                paragraph)));
+        }
+
+        objects.Add((1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R /Outlines 43 0 R /AcroForm 45 0 R /PageLabels 46 0 R >>")));
+        objects.Add((2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [ " + kids + " ] /Count 20 >>")));
+        objects.Add((43, 0, ObjectBytes(43, 0, "<< /Type /Outlines /First 44 0 R /Last 44 0 R /Count 1 >>")));
+        objects.Add((44, 0, ObjectBytes(44, 0, "<< /Title (Marcador IBEGA) /Parent 43 0 R /Dest [ 3 0 R /Fit ] >>")));
+        objects.Add((45, 0, ObjectBytes(45, 0, "<< /Fields [ ] /NeedAppearances false >>")));
+        objects.Add((46, 0, ObjectBytes(46, 0, "<< /Nums [ 0 << /S /r >> ] >>")));
+        objects.Sort((left, right) => left.Number.CompareTo(right.Number));
+        WriteDocument(path, objects, "/Root 1 0 R");
+    }
+
     private static byte[] ObjectBytes(int number, int generation, string dictionary)
         => Encoding.ASCII.GetBytes($"{number.ToString(CultureInfo.InvariantCulture)} {generation.ToString(CultureInfo.InvariantCulture)} obj\n{dictionary}\nendobj\n");
 
