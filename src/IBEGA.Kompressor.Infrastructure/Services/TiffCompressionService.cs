@@ -167,7 +167,7 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
     {
         var encodingOptions = new BitmapPropertySet
         {
-            ["TiffCompressionMethod"] = new BitmapTypedValue(mode, PropertyType.UInt8)
+            ["TiffCompressionMethod"] = new BitmapTypedValue((byte)mode, PropertyType.UInt8)
         };
 
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.TiffEncoderId, outputStream, encodingOptions);
@@ -175,7 +175,8 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
         {
             cancellationToken.ThrowIfCancellationRequested();
             var frame = await decoder.GetFrameAsync(index);
-            using var bitmap = await frame.GetSoftwareBitmapAsync();
+            using var decoded = await frame.GetSoftwareBitmapAsync();
+            using var bitmap = SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
             encoder.SetSoftwareBitmap(bitmap);
             if (index + 1 < frameCount)
             {

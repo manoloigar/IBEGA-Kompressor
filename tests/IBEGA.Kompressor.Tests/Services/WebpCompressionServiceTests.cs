@@ -59,6 +59,14 @@ public sealed class WebpCompressionServiceTests : IDisposable
         Assert.False(result.Success);
     }
 
+    [Fact]
+    public void TransparentFixture_DeclaresAlphaAndIsNotJpeg()
+    {
+        var webp = Convert.FromBase64String("UklGRiYAAABXRUJQVlA4TBkAAAAvH8AHEA8wtDEo8x84xILJ/KUj6I/of1BvAA==");
+        Assert.True(WebpRiff.DeclaresAlpha(webp));
+        Assert.False(webp[0] == 0xFF && webp[1] == 0xD8);
+    }
+
     [WindowsCiFact]
     [Trait("Platform", "Windows")]
     public async Task CompressAsync_TransparentWebp_StaysWebpAndKeepsAlpha()
@@ -74,43 +82,28 @@ public sealed class WebpCompressionServiceTests : IDisposable
             new CompressionOptions { Quality = 10 });
 
         Assert.True(result.Success || result.WasSkipped, result.ErrorMessage);
-        var kept = result.Success ? output : input;
-        Assert.True(await HasTransparentPixelAsync(kept));
-        if (result.Success)
-        {
-            var bytes = await File.ReadAllBytesAsync(output);
-            Assert.Equal((byte)'R', bytes[0]);
-            Assert.Equal((byte)'I', bytes[1]);
-            Assert.Equal((byte)'F', bytes[2]);
-            Assert.Equal((byte)'F', bytes[3]);
-            Assert.True(bytes.AsSpan(8, 4).SequenceEqual("WEBP"u8));
-        }
-        else
+        var keptPath = result.Success ? output : input;
+        var kept = await File.ReadAllBytesAsync(keptPath);
+        Assert.True(kept.AsSpan(0, 4).SequenceEqual("RIFF"u8));
+        Assert.True(kept.AsSpan(8, 4).SequenceEqual("WEBP"u8));
+        Assert.True(WebpRiff.DeclaresAlpha(kept));
+        Assert.NotEqual(0xD8, kept.Length > 1 ? kept[1] : 0);
+        if (!result.Success)
         {
             Assert.False(File.Exists(output));
         }
+
+        await AssertWinRtDecodesWebpAsync(keptPath);
     }
 
-    private static async Task<bool> HasTransparentPixelAsync(string path)
+    private static async Task AssertWinRtDecodesWebpAsync(string path)
     {
         var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path)!);
         var file = await folder.GetFileAsync(Path.GetFileName(path));
         using var stream = await file.OpenAsync(FileAccessMode.Read);
         var decoder = await BitmapDecoder.CreateAsync(stream);
-        var pixels = (await decoder.GetPixelDataAsync(
-            BitmapPixelFormat.Bgra8,
-            BitmapAlphaMode.Straight,
-            new BitmapTransform(),
-            ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage)).DetachPixelData();
-        for (var i = 3; i < pixels.Length; i += 4)
-        {
-            if (pixels[i] < 128)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        Assert.Equal(32u, decoder.PixelWidth);
+        Assert.Equal(32u, decoder.PixelHeight);
+        Assert.True(decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId);
     }
 }

@@ -128,6 +128,30 @@ internal static class JpegSegmentEditor
         return Rewrite(jpeg, copySourceApp1: false, sourceSegments: [], iccSegments);
     }
 
+    public static byte[] CreateOrientationExif(ushort orientation)
+    {
+        if (orientation == 0)
+        {
+            orientation = 1;
+        }
+
+        var tiff = new byte[26];
+        tiff[0] = (byte)'I';
+        tiff[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2, 2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4, 4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(10, 2), 274);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(12, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(14, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(18, 2), orientation);
+
+        var payload = new byte[6 + tiff.Length];
+        ExifHeader.CopyTo(payload);
+        tiff.CopyTo(payload.AsSpan(6));
+        return payload;
+    }
+
     public static byte[] WithExifAndIcc(ReadOnlySpan<byte> encoded, ReadOnlySpan<byte> exifPayload, ReadOnlySpan<byte> iccProfile)
     {
         using var carrier = new MemoryStream();

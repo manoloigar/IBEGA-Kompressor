@@ -1,9 +1,21 @@
+using System.Buffers.Binary;
 using IBEGA.Kompressor.Infrastructure.Services;
 
 namespace IBEGA.Kompressor.Tests.Services;
 
 public sealed class JpegSegmentEditorTests
 {
+    [Fact]
+    public void CreateOrientationExif_StoresOrientationSix()
+    {
+        var payload = JpegSegmentEditor.CreateOrientationExif(6);
+        var encoded = SampleJpeg("Exif\0\0OLD"u8.ToArray());
+        var merged = JpegSegmentEditor.WithExifAndIcc(encoded, payload, ReadOnlySpan<byte>.Empty);
+
+        Assert.Equal(payload, JpegSegmentEditor.ExtractExifPayload(merged));
+        Assert.Equal((ushort)6, BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(6 + 18, 2)));
+    }
+
     [Fact]
     public void InsertIccProfile_RoundTripsSingleAndSplitProfiles()
     {

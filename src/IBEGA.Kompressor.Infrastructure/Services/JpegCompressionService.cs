@@ -1,5 +1,6 @@
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
+using Windows.Security.Cryptography;
 using Windows.Storage;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
@@ -61,6 +62,7 @@ public sealed class JpegCompressionService : ICompressionService
 
             var sourceBytes = await File.ReadAllBytesAsync(inputPath, cancellationToken);
             var keepSourceMetadata = options.PreserveMetadata && JpegSegmentEditor.HasExif(sourceBytes);
+            var orientationToSplice = (ushort)1;
 
             using (var inputStream = await inputFile.OpenAsync(FileAccessMode.Read))
             using (var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite))
@@ -70,7 +72,7 @@ public sealed class JpegCompressionService : ICompressionService
                 cancellationToken.ThrowIfCancellationRequested();
                 var orientation = await BitmapOrientation.ReadAsync(decoder.BitmapProperties);
 
-                using var bitmap = await decoder.GetSoftwareBitmapAsync();
+                using var bitmap = await CopyPixelsIgnoringOrientationAsync(decoder);
                 var encodingOptions = new BitmapPropertySet
                 {
                     ["ImageQuality"] = new BitmapTypedValue(
@@ -83,24 +85,23 @@ public sealed class JpegCompressionService : ICompressionService
                     outputStream,
                     encodingOptions);
                 encoder.SetSoftwareBitmap(bitmap);
-
-                if (!keepSourceMetadata)
-                {
-                    var stored = orientation <= 1 || await BitmapOrientation.TryWriteAsync(encoder, orientation);
-                    if (!stored && orientation > 1)
-                    {
-                        BitmapOrientation.ApplyPixelTransform(encoder, orientation);
-                        await BitmapOrientation.TryWriteAsync(encoder, 1);
-                    }
-                }
-
                 await encoder.FlushAsync();
+                orientationToSplice = keepSourceMetadata ? (ushort)1 : orientation;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (options.PreserveMetadata)
+            if (keepSourceMetadata)
             {
                 JpegSegmentEditor.ApplyPreservedMetadata(sourceBytes, outputPath);
+            }
+            else if (orientationToSplice > 1)
+            {
+                var oriented = JpegSegmentEditor.WithExifAndIcc(
+                    await File.ReadAllBytesAsync(outputPath, cancellationToken),
+                    JpegSegmentEditor.CreateOrientationExif(orientationToSplice),
+                    ReadOnlySpan<byte>.Empty);
+                await File.WriteAllBytesAsync(outputPath, oriented, cancellationToken);
+                JpegSegmentEditor.ApplyIccOnly(sourceBytes, outputPath);
             }
             else
             {
@@ -136,6 +137,31 @@ public sealed class JpegCompressionService : ICompressionService
             TryDelete(outputPath);
             return CompressionResult.Failure($"Error durante la compresión JPEG: {ex.Message}", inputInfo.Length);
         }
+    }
+
+    private static async Task<SoftwareBitmap> CopyPixelsIgnoringOrientationAsync(BitmapDecoder decoder)
+    {
+        var data = await decoder.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Ignore,
+            new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        var pixels = data.DetachPixelData();
+        var width = decoder.PixelWidth;
+        var height = decoder.PixelHeight;
+        if ((long)pixels.Length != (long)width * height * 4)
+        {
+            width = decoder.OrientedPixelWidth;
+            height = decoder.OrientedPixelHeight;
+        }
+
+        return SoftwareBitmap.CreateCopyFromBuffer(
+            CryptographicBuffer.CreateFromByteArray(pixels),
+            BitmapPixelFormat.Bgra8,
+            (int)width,
+            (int)height,
+            BitmapAlphaMode.Ignore);
     }
 
     public bool CanProcess(string filePath)
