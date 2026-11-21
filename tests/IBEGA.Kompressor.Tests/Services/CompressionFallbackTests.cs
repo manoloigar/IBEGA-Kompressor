@@ -364,7 +364,7 @@ public class CompressionFallbackTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessAsync_RealServicesSelection_WebpUsesJpegOutputAndNotIbkFallback()
+    public async Task ProcessAsync_RealServicesSelection_WebpStaysWebpAndNotIbkFallback()
     {
         var webpPath = CreateTestFile(".webp", [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0]);
         var ibk = new IbkContainerCompressionService();
@@ -384,12 +384,13 @@ public class CompressionFallbackTests : IDisposable
         var result = await orchestrator.ProcessAsync(job);
 
         Assert.False(result.Success);
-        Assert.EndsWith(".jpg", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".webp", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase));
         Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public async Task ProcessAsync_RealServicesSelection_TiffUsesPngOutputAndNotIbkFallback()
+    public async Task ProcessAsync_RealServicesSelection_TiffStaysTiffAndNotIbkFallback()
     {
         var tiffPath = CreateTestFile(".tif", [0x49, 0x49, 0x2A, 0x00]);
         var ibk = new IbkContainerCompressionService();
@@ -409,7 +410,8 @@ public class CompressionFallbackTests : IDisposable
         var result = await orchestrator.ProcessAsync(job);
 
         Assert.False(result.Success);
-        Assert.EndsWith(".png", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".tif", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
         Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
     }
 }

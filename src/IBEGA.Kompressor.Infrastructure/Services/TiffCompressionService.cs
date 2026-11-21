@@ -1,18 +1,27 @@
+using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
+using Windows.Storage.Streams;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Convierte TIFF a PNG localmente. El original no se toca; si no hay ahorro, se descarta.
+/// Recodifica un TIFF, con todas sus páginas, usando Deflate (ZIP) o LZW.
+/// Si no se pueden conservar todas las páginas, rechaza el archivo.
 /// </summary>
 public sealed class TiffCompressionService : ICompressionService, IOutputFormatRewrite
 {
+    private static readonly TiffCompressionMode[] CompressionModes =
+    [
+        TiffCompressionMode.Zip,
+        TiffCompressionMode.Lzw
+    ];
+
     public FileCategory SupportedCategory => FileCategory.Image;
 
-    public string OutputExtension => ".png";
+    public string OutputExtension => ".tif";
 
     public async Task<CompressionResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
@@ -32,6 +41,7 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
 
         var inputPath = inputPaths[0];
         var inputInfo = new FileInfo(inputPath);
+        uint frameCount = 0;
 
         try
         {
@@ -54,17 +64,26 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
             using (var inputStream = await inputFile.OpenAsync(FileAccessMode.Read))
             using (var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite))
             {
-                outputStream.Size = 0;
                 var decoder = await BitmapDecoder.CreateAsync(inputStream);
+                frameCount = decoder.FrameCount;
                 cancellationToken.ThrowIfCancellationRequested();
+                if (frameCount == 0)
+                {
+                    throw new InvalidDataException("El TIFF no contiene páginas.");
+                }
 
-                using var bitmap = await decoder.GetSoftwareBitmapAsync();
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
-                encoder.SetSoftwareBitmap(bitmap);
-                await encoder.FlushAsync();
+                await EncodeAllFramesAsync(decoder, outputStream, frameCount, cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            var verifiedFrames = await CountFramesAsync(outputPath);
+            if (verifiedFrames != frameCount)
+            {
+                TryDelete(outputPath);
+                return CompressionResult.Failure(
+                    $"El TIFF tiene {frameCount} páginas y el resultado conservó {verifiedFrames}. Se rechazó el archivo para no perder páginas.",
+                    inputInfo.Length);
+            }
 
             var outputSize = new FileInfo(outputPath).Length;
             if (outputSize <= 0 || outputSize >= inputInfo.Length)
@@ -92,6 +111,13 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
         catch (Exception ex)
         {
             TryDelete(outputPath);
+            if (frameCount > 1)
+            {
+                return CompressionResult.Failure(
+                    $"El TIFF tiene {frameCount} páginas y no se pudo conservar todas ({ex.Message}). Se rechazó el archivo para no perder páginas.",
+                    inputInfo.Length);
+            }
+
             return CompressionResult.Failure($"Error durante la compresión TIFF: {ex.Message}", inputInfo.Length);
         }
     }
@@ -101,6 +127,71 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
         var extension = Path.GetExtension(filePath);
         return string.Equals(extension, ".tif", StringComparison.OrdinalIgnoreCase)
                || string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task EncodeAllFramesAsync(
+        BitmapDecoder decoder,
+        IRandomAccessStream outputStream,
+        uint frameCount,
+        CancellationToken cancellationToken)
+    {
+        Exception? lastError = null;
+        foreach (var mode in CompressionModes)
+        {
+            try
+            {
+                outputStream.Size = 0;
+                outputStream.Seek(0);
+                await EncodeAsync(decoder, outputStream, frameCount, mode, cancellationToken);
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+            }
+        }
+
+        throw lastError ?? new InvalidOperationException("No se pudo recodificar el TIFF.");
+    }
+
+    private static async Task EncodeAsync(
+        BitmapDecoder decoder,
+        IRandomAccessStream outputStream,
+        uint frameCount,
+        TiffCompressionMode mode,
+        CancellationToken cancellationToken)
+    {
+        var encodingOptions = new BitmapPropertySet
+        {
+            ["TiffCompressionMethod"] = new BitmapTypedValue(mode, PropertyType.UInt8)
+        };
+
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.TiffEncoderId, outputStream, encodingOptions);
+        for (uint index = 0; index < frameCount; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var frame = await decoder.GetFrameAsync(index);
+            using var bitmap = await frame.GetSoftwareBitmapAsync();
+            encoder.SetSoftwareBitmap(bitmap);
+            if (index + 1 < frameCount)
+            {
+                await encoder.GoToNextFrameAsync(encodingOptions);
+            }
+        }
+
+        await encoder.FlushAsync();
+    }
+
+    private static async Task<uint> CountFramesAsync(string path)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        using var stream = await file.OpenAsync(FileAccessMode.Read);
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        return decoder.FrameCount;
     }
 
     private static void TryDelete(string path)
