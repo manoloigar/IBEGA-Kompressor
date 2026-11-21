@@ -387,12 +387,15 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
                 throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
             }
 
-            RestoreWriteTime(destination, entry.ModificationTime);
+            RestoreWriteTime(destination, entry.ModificationTime, isDirectory: false);
         }
 
-        foreach (var directory in directoryTimes)
+        // Primero las carpetas más profundas: en Windows, tocar una hija
+        // actualiza la fecha de la padre.
+        foreach (var directory in directoryTimes.OrderByDescending(item =>
+                     item.Path.Count(static character => character is '\\' or '/')))
         {
-            RestoreWriteTime(directory.Path, directory.Modified);
+            RestoreWriteTime(directory.Path, directory.Modified, isDirectory: true);
         }
     }
 
@@ -770,7 +773,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         return new DateTimeOffset(utc);
     }
 
-    private static void RestoreWriteTime(string path, DateTimeOffset modified)
+    private static void RestoreWriteTime(string path, DateTimeOffset modified, bool isDirectory)
     {
         if (modified.Year < 1980)
         {
@@ -779,7 +782,14 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
 
         try
         {
-            File.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+            if (isDirectory)
+            {
+                Directory.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+            }
+            else
+            {
+                File.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
         {
