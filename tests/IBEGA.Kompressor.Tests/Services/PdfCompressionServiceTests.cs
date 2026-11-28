@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Text;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 using Windows.Graphics.Imaging;
 using Windows.Security.Cryptography;
 using Windows.Storage;
@@ -288,6 +290,142 @@ public sealed class PdfCompressionServiceTests : IDisposable
         Assert.Equal(original, await File.ReadAllBytesAsync(output));
         await AssertPdfIsStructurallyValidAsync(output);
     }
+
+    [Fact]
+    public async Task CompressAsync_CompactLengthSyntax_KeepsStreamsAndShrinks()
+    {
+        var input = Path.Combine(_testDir, "compact.pdf");
+        PdfFixtures.WriteCompactLengthSyntax(input);
+        var output = Path.Combine(_testDir, "compact-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes * 2 < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllBytesAsync(output);
+        Assert.True(rewritten.AsSpan().IndexOf("PDFsharp"u8) < 0);
+        Assert.Contains(new string('Z', 40), Encoding.ASCII.GetString(InflateStreams(rewritten)));
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_BookmarksFormAndAttachment_ArePreserved()
+    {
+        var input = Path.Combine(_testDir, "estructura.pdf");
+        PdfFixtures.WriteBookmarksFormAndAttachment(input);
+        var output = Path.Combine(_testDir, "estructura-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Balanced));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.Contains("/Outlines", rewritten);
+        Assert.Contains("(Marcador IBEGA)", rewritten);
+        Assert.Contains("/AcroForm", rewritten);
+        Assert.Contains("(Campo IBEGA)", rewritten);
+        Assert.Contains("/EmbeddedFiles", rewritten);
+        Assert.Contains("(notas.txt)", rewritten);
+        Assert.Contains("/PageLabels", rewritten);
+        Assert.Contains("(Microsoft Word)", rewritten);
+        Assert.DoesNotContain("PDFsharp", rewritten);
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    [Fact]
+    public async Task CompressAsync_TwentyPageReport_KeepsStructureAndBeatsPageRebuild()
+    {
+        var input = Path.Combine(_testDir, "veinte.pdf");
+        PdfFixtures.WriteTwentyPageReport(input);
+        var original = new FileInfo(input).Length;
+        var rebuilt = RebuildWithPdfSharp(input);
+        var output = Path.Combine(_testDir, "veinte-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Balanced));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.Contains("/Outlines", rewritten);
+        Assert.Contains("(Marcador IBEGA)", rewritten);
+        Assert.Contains("/AcroForm", rewritten);
+        Assert.Contains("/PageLabels", rewritten);
+        Assert.DoesNotContain("PDFsharp", rewritten);
+        await AssertPdfIsStructurallyValidAsync(output);
+        Assert.True(
+            result.CompressedSizeBytes < rebuilt,
+            $"La reescritura quedó en {Percent(result.CompressedSizeBytes, original)} y el rebuild de páginas en {Percent(rebuilt, original)}.");
+    }
+
+    [Fact]
+    public async Task CompressAsync_PdfSharpTwentyPageOutlines_AreNotStripped()
+    {
+        var input = Path.Combine(_testDir, "pdfsharp-veinte.pdf");
+        WritePdfSharpTwentyPages(input);
+        var output = Path.Combine(_testDir, "pdfsharp-veinte-out.pdf");
+        var original = await File.ReadAllTextAsync(input);
+        Assert.Contains("/Outlines", original);
+        Assert.Contains("/Length", original);
+        Assert.Contains(">>", original);
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Balanced));
+
+        if (result.Success)
+        {
+            var rewritten = await File.ReadAllTextAsync(output);
+            Assert.Contains("/Outlines", rewritten);
+            Assert.Contains("FEFF004300610070006900740075006C006F00200031", rewritten);
+            await AssertPdfIsStructurallyValidAsync(output);
+        }
+        else
+        {
+            Assert.True(result.WasSkipped, result.ErrorMessage);
+            Assert.False(File.Exists(output));
+        }
+    }
+
+    private static long RebuildWithPdfSharp(string inputPath)
+    {
+        var rebuilt = inputPath + ".solo-rebuild.pdf";
+        using var input = File.OpenRead(inputPath);
+        using var source = PdfReader.Open(input, PdfDocumentOpenMode.Import);
+        using var document = new PdfDocument();
+        foreach (var page in source.Pages)
+        {
+            document.AddPage(page);
+        }
+
+        document.Save(rebuilt);
+        return new FileInfo(rebuilt).Length;
+    }
+
+    private static void WritePdfSharpTwentyPages(string path)
+    {
+        using var document = new PdfDocument();
+        document.Info.Title = "Veinte páginas";
+        document.Info.Creator = "PDFsharp";
+        for (var index = 0; index < 20; index++)
+        {
+            var page = document.AddPage();
+            document.Outlines.Add($"Capitulo {index + 1}", page);
+        }
+
+        document.Save(path);
+    }
+
+    private static string Percent(long size, long original)
+        => original == 0 ? "0%" : $"{(100.0 * size / original):0.0}%";
 
     private static async Task AssertPdfIsStructurallyValidAsync(string path)
     {

@@ -761,20 +761,7 @@ internal static class PdfUnfilteredStreamCompressor
 
         length = 0;
         var text = Encoding.ASCII.GetString(dict);
-        var at = text.IndexOf("/Length", StringComparison.Ordinal);
-        if (at < 0)
-        {
-            return false;
-        }
-
-        var rest = text[(at + "/Length".Length)..].TrimStart();
-        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (!IsIndirectReference(parts))
-        {
-            return false;
-        }
-
-        return int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var objectNumber)
+        return PdfSyntax.TryGetIndirectLength(text, out var objectNumber)
             && TryFindIntegerObject(source, objectNumber, out length)
             && length > 0;
     }
@@ -884,20 +871,7 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var text = Encoding.ASCII.GetString(dict);
-        var at = text.IndexOf("/Length", StringComparison.Ordinal);
-        if (at < 0)
-        {
-            return false;
-        }
-
-        var rest = text[(at + "/Length".Length)..].TrimStart();
-        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (!IsIndirectReference(parts))
-        {
-            return false;
-        }
-
-        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var objectNumber)
+        if (!PdfSyntax.TryGetIndirectLength(text, out var objectNumber)
             || !objects.TryGetValue(objectNumber, out var body))
         {
             return false;
@@ -1241,32 +1215,7 @@ internal static class PdfUnfilteredStreamCompressor
     }
 
     private static bool TryGetDirectLength(ReadOnlySpan<byte> dict, out int length)
-    {
-        length = 0;
-        var text = Encoding.ASCII.GetString(dict);
-        var marker = "/Length";
-        var at = text.IndexOf(marker, StringComparison.Ordinal);
-        if (at < 0)
-        {
-            return false;
-        }
-
-        var rest = text[(at + marker.Length)..].TrimStart();
-        var parts = rest.Split([' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0
-            || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out length))
-        {
-            return false;
-        }
-
-        return !IsIndirectReference(parts);
-    }
-
-    private static bool IsIndirectReference(string[] parts)
-        => parts.Length >= 3
-            && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _)
-            && parts[2].Length > 0
-            && parts[2][0] == 'R';
+        => PdfSyntax.TryGetDirectLength(Encoding.ASCII.GetString(dict), out length);
 
     private static string ReplaceIntEntry(string dict, string key, int value)
     {

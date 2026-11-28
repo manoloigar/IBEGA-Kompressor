@@ -97,6 +97,85 @@ internal static class PdfDocumentStructure
         return true;
     }
 
+    /// <summary>
+    /// El catálogo tiene piezas que un import página por página no copia:
+    /// marcadores, formulario, adjuntos, estructura lógica o rótulos de página.
+    /// </summary>
+    internal static bool CatalogKeepsDocumentStructure(ReadOnlySpan<byte> pdf)
+    {
+        if (!TryRead(pdf, out var trailer)
+            || !trailer.TryGetReference("/Root", out var number, out var generation)
+            || !TryExtractObjectText(pdf, number, generation, out var catalog))
+        {
+            return false;
+        }
+
+        if (PdfSyntax.ContainsName(catalog, "/Outlines")
+            || PdfSyntax.ContainsName(catalog, "/AcroForm")
+            || PdfSyntax.ContainsName(catalog, "/StructTreeRoot")
+            || PdfSyntax.ContainsName(catalog, "/MarkInfo")
+            || PdfSyntax.ContainsName(catalog, "/PageLabels"))
+        {
+            return true;
+        }
+
+        if (!PdfSyntax.ContainsName(catalog, "/Names"))
+        {
+            return false;
+        }
+
+        if (PdfSyntax.ContainsName(catalog, "/EmbeddedFiles"))
+        {
+            return true;
+        }
+
+        return PdfSyntax.TryGetReference(catalog, "/Names", out var namesNumber, out var namesGeneration)
+            && TryExtractObjectText(pdf, namesNumber, namesGeneration, out var names)
+            && PdfSyntax.ContainsName(names, "/EmbeddedFiles");
+    }
+
+    private static bool TryExtractObjectText(ReadOnlySpan<byte> pdf, int number, int generation, out string text)
+    {
+        text = string.Empty;
+        var needle = Encoding.ASCII.GetBytes($"{number.ToString(CultureInfo.InvariantCulture)} {generation.ToString(CultureInfo.InvariantCulture)} obj");
+        var at = 0;
+        while (at < pdf.Length)
+        {
+            var index = IndexOfBytes(pdf, needle, at);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            if (index == 0 || !IsRegular(pdf[index - 1]))
+            {
+                var end = IndexOfBytes(pdf, "endobj"u8, index + needle.Length);
+                if (end > index && end - index <= 200_000)
+                {
+                    text = Latin1.GetString(pdf[index..end]);
+                    return true;
+                }
+            }
+
+            at = index + 1;
+        }
+
+        return false;
+    }
+
+    private static int IndexOfBytes(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, int start)
+    {
+        for (var index = start; index <= haystack.Length - needle.Length; index++)
+        {
+            if (haystack.Slice(index, needle.Length).SequenceEqual(needle))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
     internal static bool TryValidate(ReadOnlySpan<byte> pdf, out string error)
     {
         error = string.Empty;
