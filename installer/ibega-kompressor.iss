@@ -1,5 +1,7 @@
 #define MyAppName "IBEGA Kompressor"
-#define MyAppVersion "1.0.1"
+#ifndef MyAppVersion
+  #error MyAppVersion tiene que venir de Directory.Build.props. pack.ps1 la pasa como /DMyAppVersion.
+#endif
 #define MyAppPublisher "IBEGA Development"
 #define MyAppExeName "IBEGA.Kompressor.App.exe"
 #define MyAppId "{{8E6C2A1F-3B47-4D9E-9C21-6F0A1B8D4E73}"

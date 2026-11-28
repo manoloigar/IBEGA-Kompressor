@@ -3,8 +3,10 @@ name: CI Windows
 on:
   push:
     branches: [ "main", "feature/*", "cursor/**" ]
+    tags: [ "**" ]
   pull_request:
     branches: [ "main", "feature/*", "cursor/**" ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -26,3 +28,89 @@ jobs:
 
     - name: Test
       run: dotnet test IBEGAKompressor.sln --no-build -p:Platform=x64 --verbosity normal
+
+  release:
+    name: release
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    needs: build-and-test
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup .NET 10
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Instalar Inno Setup 6
+      shell: pwsh
+      run: |
+        choco install innosetup --no-progress -y
+        $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        if (-not (Test-Path -LiteralPath $iscc)) {
+          throw "ISCC.exe no quedó instalado."
+        }
+
+    - name: Comprobar secretos de firma
+      id: signing
+      shell: pwsh
+      env:
+        IBEGA_SIGN_PFX_BASE64: ${{ secrets.IBEGA_SIGN_PFX_BASE64 }}
+        IBEGA_SIGN_PASSWORD: ${{ secrets.IBEGA_SIGN_PASSWORD }}
+      run: |
+        $missing = [string]::IsNullOrWhiteSpace($env:IBEGA_SIGN_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:IBEGA_SIGN_PASSWORD)
+        if ($missing) {
+          Write-Host "::warning title=Sin firma::No están los secretos IBEGA_SIGN_PFX_BASE64 e IBEGA_SIGN_PASSWORD. El instalador se generará SIN firmar. Este job no va a fingir que firmó."
+          "available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8NoBOM
+          exit 0
+        }
+
+        New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+        $pfx = Join-Path (Get-Location) "artifacts\codesign.pfx"
+        [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:IBEGA_SIGN_PFX_BASE64))
+        "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8NoBOM
+        "pfx=$pfx" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8NoBOM
+
+    - name: Empaquetar
+      shell: pwsh
+      env:
+        IBEGA_SIGN_PASSWORD: ${{ secrets.IBEGA_SIGN_PASSWORD }}
+        IBEGA_SIGN_TRUST_FOR_VERIFY: ${{ steps.signing.outputs.available == 'true' && '1' || '0' }}
+      run: |
+        if ("${{ steps.signing.outputs.available }}" -eq "true") {
+          Write-Host "Firmando con sign-unpackaged-host.ps1 -Require. Si la firma no queda Status=Valid, el job falla."
+          ./tools/pack.ps1 -RequireSignature -PfxPath "${{ steps.signing.outputs.pfx }}"
+        } else {
+          Write-Host "NO FIRMADO: faltan secretos. pack.ps1 no recibe -Require y el script de firma sale sin firmar."
+          ./tools/pack.ps1
+        }
+
+    - name: Estado de firma
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path artifacts\installer | Out-Null
+        if ("${{ steps.signing.outputs.available }}" -eq "true") {
+          "FIRMADO. sign-unpackaged-host.ps1 -Require comprobó Get-AuthenticodeSignature Status Valid y el sello RFC 3161." | Set-Content -Encoding utf8 artifacts\installer\SIGNING.txt
+          Write-Host "RESULTADO: artefacto firmado."
+        } else {
+          "NO FIRMADO. Faltan los secretos IBEGA_SIGN_PFX_BASE64 y IBEGA_SIGN_PASSWORD. Este job no firmó ningún binario." | Set-Content -Encoding utf8 artifacts\installer\SIGNING.txt
+          Write-Host "RESULTADO: artefacto NO firmado."
+        }
+
+    - name: Subir instalador
+      uses: actions/upload-artifact@v4
+      with:
+        name: ibega-kompressor-setup
+        path: |
+          artifacts/installer/*.exe
+          artifacts/installer/SIGNING.txt
+        if-no-files-found: error
+
+    - name: Borrar el PFX temporal
+      if: always()
+      shell: pwsh
+      run: |
+        if (Test-Path -LiteralPath artifacts\codesign.pfx) {
+          Remove-Item -LiteralPath artifacts\codesign.pfx -Force
+        }
