@@ -101,9 +101,10 @@ public sealed class IbkContainerCompressionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(90, 6)]
-    [InlineData(55, 15)]
-    [InlineData(10, 22)]
+    [InlineData(90, 3)]
+    [InlineData(55, 6)]
+    [InlineData(40, 15)]
+    [InlineData(10, 19)]
     public void MapQualityToZstdLevel_MatchesPowerProfiles(int quality, int expectedLevel)
     {
         Assert.Equal(expectedLevel, IbkContainerCompressionService.MapQualityToZstdLevel(quality));

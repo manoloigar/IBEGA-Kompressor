@@ -59,7 +59,18 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
 
         try
         {
-            var files = CollectFiles(inputPaths);
+            if (!options.Encrypt
+                && inputPaths.Count == 1
+                && File.Exists(inputPaths[0])
+                && LooksPrecompressedFile(inputPaths[0]))
+            {
+                var length = new FileInfo(inputPaths[0]).Length;
+                return CompressionResult.Skipped(
+                    $"Sin reducción: {FormatBytes(length)} no bajó (ya comprimido). El archivo ya está comprimido; el original no se tocó.",
+                    length);
+            }
+
+            var files = CollectFiles(inputPaths, options.Quality);
             if (files.Count == 0)
             {
                 return CompressionResult.Failure("No hay archivos válidos para comprimir.");
@@ -84,13 +95,13 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
                         IbkContainerFormat.DefaultPbkdf2Iterations,
                         salt);
                     await using var crypto = new IbkEncryptingStream(output, key, header);
-                    await WriteZstdTarAsync(files, crypto, options.Quality, cancellationToken, progress, totalBytes, totalFiles)
+                    await WriteZstdTarAsync(files, crypto, cancellationToken, progress, totalBytes, totalFiles)
                         .ConfigureAwait(false);
                 }
                 else
                 {
                     IbkContainerFormat.WriteHeader(output, encrypted: false, 0, ReadOnlySpan<byte>.Empty);
-                    await WriteZstdTarAsync(files, output, options.Quality, cancellationToken, progress, totalBytes, totalFiles)
+                    await WriteZstdTarAsync(files, output, cancellationToken, progress, totalBytes, totalFiles)
                         .ConfigureAwait(false);
                 }
             }
@@ -100,7 +111,10 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             var outputInfo = new FileInfo(outputPath);
             // Una contraseña pide confidencialidad: el contenedor cifrado se conserva
             // aunque el cifrado no reduzca el tamaño. Sin contraseña se sigue descartando.
-            if (!options.Encrypt && outputInfo.Length >= totalBytes)
+            var keepsEmptyDirectories = files.Exists(static member => member.IsDirectory);
+            if (!options.Encrypt
+                && outputInfo.Length >= totalBytes
+                && !(totalBytes == 0 && keepsEmptyDirectories))
             {
                 TryDelete(outputPath);
                 return CompressionResult.Skipped(
@@ -239,13 +253,49 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     /// <inheritdoc />
     public bool CanProcess(string filePath) => true;
 
+    /// <summary>Tope de <c>ZSTD_c_nbWorkers</c>. Por encima de 8 el coste de memoria no compensa.</summary>
+    public const int MaxZstdWorkers = 8;
+
+    /// <summary>Workers de zstd: núcleos de la máquina, como máximo <see cref="MaxZstdWorkers"/>.</summary>
+    public static int ZstdWorkerCount => Math.Clamp(Environment.ProcessorCount, 1, MaxZstdWorkers);
+
+    /// <summary>
+    /// Rápida (calidad ≥ 80) usa el nivel 3: subir de 6 a 15 solo pasó de 58.6% a 57.9%
+    /// y tardó unas cinco veces más. Equilibrada (≥ 50) se queda en 6. Máxima (&lt; 30)
+    /// usa 19 en varios hilos: en 88 MiB, el 22 a un hilo hacía 2.5 MiB/s y 55.3%,
+    /// y el 19 con 8 hilos hace 10 MiB/s y 55.6%.
+    /// </summary>
     public static int MapQualityToZstdLevel(int quality) => quality switch
     {
-        >= 80 => 6,
-        >= 50 => 15,
-        >= 30 => 19,
-        _ => 22
+        >= 80 => 3,
+        >= 50 => 6,
+        >= 30 => 15,
+        _ => 19
     };
+
+    /// <summary>Las entradas ya comprimidas se guardan en nivel 1.</summary>
+    public static int SelectEntryZstdLevel(int quality, bool precompressed) =>
+        precompressed ? 1 : MapQualityToZstdLevel(quality);
+
+    /// <summary>
+    /// Extensión conocida o entropía alta en la muestra. Por debajo de 256 bytes
+    /// la entropía no decide: solo la extensión.
+    /// </summary>
+    public static bool LooksPrecompressed(string path, ReadOnlySpan<byte> sample)
+    {
+        var extension = Path.GetExtension(path);
+        if (!string.IsNullOrEmpty(extension) && PrecompressedExtensions.Contains(extension))
+        {
+            return true;
+        }
+
+        if (sample.Length < MinEntropySample)
+        {
+            return false;
+        }
+
+        return ShannonEntropy(sample) >= HighEntropyBitsPerByte;
+    }
 
     private static async Task ExtractEntriesAsync(
         TarReader reader,
@@ -256,6 +306,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     {
         long extractedBytes = 0;
         var entryCount = 0;
+        var directoryTimes = new List<(string Path, DateTimeOffset Modified)>();
         TarEntry? entry;
         while ((entry = await reader.GetNextEntryAsync(copyData: false, cancellationToken).ConfigureAwait(false)) != null)
         {
@@ -276,6 +327,7 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             if (entry.EntryType == TarEntryType.Directory)
             {
                 IbkExtractionGuard.CreateDirectoryWithin(destinationDirectory, destination);
+                directoryTimes.Add((destination, entry.ModificationTime));
                 if (entry.DataStream != null)
                 {
                     // copyData: false deja el cuerpo en el flujo; hay que consumirlo
@@ -315,13 +367,15 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             }
 
             IbkExtractionGuard.RejectReparsePoint(destination);
-            await using var destStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-            createdFiles.Add(destination);
             long written = 0;
-            if (entry.DataStream != null)
+            await using (var destStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             {
-                written = await CopyBoundedAsync(entry.DataStream, destStream, archiveLength, extractedBytes, cancellationToken)
-                    .ConfigureAwait(false);
+                createdFiles.Add(destination);
+                if (entry.DataStream != null)
+                {
+                    written = await CopyBoundedAsync(entry.DataStream, destStream, archiveLength, extractedBytes, cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
 
             try
@@ -332,13 +386,24 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
             {
                 throw new InvalidDataException("El tamaño declarado del contenedor IBK desborda el presupuesto de extracción.");
             }
+
+            RestoreWriteTime(destination, entry.ModificationTime, isDirectory: false);
+        }
+
+        // Primero las carpetas más profundas: en Windows, tocar una hija
+        // actualiza la fecha de la padre.
+        foreach (var directory in directoryTimes.OrderByDescending(item =>
+                     item.Path.Count(static character => character is '\\' or '/')))
+        {
+            RestoreWriteTime(directory.Path, directory.Modified, isDirectory: true);
         }
     }
 
-    private static List<(string FilePath, string EntryName, long Length)> CollectFiles(IReadOnlyList<string> inputPaths)
+    private static List<ArchiveMember> CollectFiles(IReadOnlyList<string> inputPaths, int quality)
     {
-        var files = new List<(string FilePath, string EntryName, long Length)>();
+        var files = new List<ArchiveMember>();
         var entryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var profileLevel = MapQualityToZstdLevel(quality);
 
         foreach (var path in inputPaths)
         {
@@ -347,13 +412,19 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
                 var info = new FileInfo(path);
                 var entryName = ResolveCollision(info.Name, entryNames);
                 entryNames.Add(entryName);
-                files.Add((path, entryName, info.Length));
+                files.Add(new ArchiveMember(
+                    info.FullName,
+                    entryName,
+                    info.Length,
+                    ModifiedUtc(info),
+                    IsDirectory: false,
+                    ZstdLevel: SelectEntryZstdLevel(quality, LooksPrecompressedFile(info.FullName))));
             }
             else if (Directory.Exists(path))
             {
                 var dirInfo = new DirectoryInfo(path);
                 var basePath = dirInfo.Parent?.FullName ?? dirInfo.FullName;
-                EnumerateDirectory(dirInfo, basePath, files, entryNames);
+                EnumerateDirectory(dirInfo, basePath, files, entryNames, quality, profileLevel);
             }
             else
             {
@@ -367,27 +438,54 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     private static void EnumerateDirectory(
         DirectoryInfo dirInfo,
         string basePath,
-        List<(string FilePath, string EntryName, long Length)> files,
-        HashSet<string> entryNames)
+        List<ArchiveMember> files,
+        HashSet<string> entryNames,
+        int quality,
+        int profileLevel)
     {
         try
         {
+            var relativeDir = Path.GetRelativePath(basePath, dirInfo.FullName).Replace('\\', '/');
+            if (!IsUnsafeRelative(relativeDir))
+            {
+                if (!relativeDir.EndsWith('/'))
+                {
+                    relativeDir += "/";
+                }
+
+                relativeDir = ResolveCollision(relativeDir, entryNames);
+                entryNames.Add(relativeDir);
+                files.Add(new ArchiveMember(
+                    dirInfo.FullName,
+                    relativeDir,
+                    Length: 0,
+                    ModifiedUtc(dirInfo),
+                    IsDirectory: true,
+                    ZstdLevel: profileLevel));
+            }
+
             foreach (var file in dirInfo.GetFiles())
             {
                 var relativePath = Path.GetRelativePath(basePath, file.FullName).Replace('\\', '/');
-                if (relativePath.StartsWith("../", StringComparison.Ordinal) || relativePath.Contains("/../", StringComparison.Ordinal))
+                if (IsUnsafeRelative(relativePath))
                 {
                     throw new InvalidOperationException($"Ruta insegura detectada: {relativePath}");
                 }
 
                 relativePath = ResolveCollision(relativePath, entryNames);
                 entryNames.Add(relativePath);
-                files.Add((file.FullName, relativePath, file.Length));
+                files.Add(new ArchiveMember(
+                    file.FullName,
+                    relativePath,
+                    file.Length,
+                    ModifiedUtc(file),
+                    IsDirectory: false,
+                    ZstdLevel: SelectEntryZstdLevel(quality, LooksPrecompressedFile(file.FullName))));
             }
 
             foreach (var subDir in dirInfo.GetDirectories())
             {
-                EnumerateDirectory(subDir, basePath, files, entryNames);
+                EnumerateDirectory(subDir, basePath, files, entryNames, quality, profileLevel);
             }
         }
         catch (UnauthorizedAccessException)
@@ -418,16 +516,14 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
     }
 
     private static async Task WriteZstdTarAsync(
-        List<(string FilePath, string EntryName, long Length)> files,
+        List<ArchiveMember> files,
         Stream payload,
-        int quality,
         CancellationToken cancellationToken,
         IProgress<CompressionProgress>? progress,
         long totalBytes,
         int totalFiles)
     {
-        var level = MapQualityToZstdLevel(quality);
-        await using var zstd = new CompressionStream(payload, level, leaveOpen: true);
+        await using var zstd = new IbkLevelSwitchingZstdStream(payload, ZstdWorkerCount);
         await using var tar = new TarWriter(zstd, leaveOpen: true);
 
         long bytesProcessed = 0;
@@ -436,12 +532,25 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using var fileStream = new FileStream(file.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-            var entry = new PaxTarEntry(TarEntryType.RegularFile, file.EntryName)
+            zstd.SetLevel(file.ZstdLevel);
+            if (file.IsDirectory)
             {
-                DataStream = fileStream
-            };
-            await tar.WriteEntryAsync(entry, cancellationToken).ConfigureAwait(false);
+                var directory = new PaxTarEntry(TarEntryType.Directory, file.EntryName)
+                {
+                    ModificationTime = file.ModifiedUtc
+                };
+                await tar.WriteEntryAsync(directory, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await using var fileStream = new FileStream(file.SourcePath!, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+                var entry = new PaxTarEntry(TarEntryType.RegularFile, file.EntryName)
+                {
+                    DataStream = fileStream,
+                    ModificationTime = file.ModifiedUtc
+                };
+                await tar.WriteEntryAsync(entry, cancellationToken).ConfigureAwait(false);
+            }
 
             bytesProcessed += file.Length;
             processedCount++;
@@ -583,6 +692,108 @@ public sealed class IbkContainerCompressionService : IArchiveContainerService
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    private const int EntropySampleBytes = 64 * 1024;
+    private const int MinEntropySample = 256;
+    private const double HighEntropyBitsPerByte = 7.5;
+
+    private static readonly HashSet<string> PrecompressedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".7z", ".rar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".lz4", ".lzma", ".cab",
+        ".jar", ".apk", ".nupkg", ".snupkg", ".whl",
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic",
+        ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi",
+        ".mp3", ".aac", ".m4a", ".ogg", ".opus", ".flac",
+        ".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".odt", ".ods", ".odp",
+        ".ibk"
+    };
+
+    private sealed record ArchiveMember(
+        string? SourcePath,
+        string EntryName,
+        long Length,
+        DateTimeOffset ModifiedUtc,
+        bool IsDirectory,
+        int ZstdLevel);
+
+    private static bool LooksPrecompressedFile(string path)
+    {
+        var length = new FileInfo(path).Length;
+        var sampleLength = (int)Math.Min(EntropySampleBytes, length);
+        if (sampleLength <= 0)
+        {
+            return LooksPrecompressed(path, ReadOnlySpan<byte>.Empty);
+        }
+
+        var sample = new byte[sampleLength];
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var read = stream.Read(sample);
+        return LooksPrecompressed(path, sample.AsSpan(0, read));
+    }
+
+    private static double ShannonEntropy(ReadOnlySpan<byte> sample)
+    {
+        Span<int> counts = stackalloc int[256];
+        foreach (var value in sample)
+        {
+            counts[value]++;
+        }
+
+        var entropy = 0d;
+        var total = (double)sample.Length;
+        foreach (var count in counts)
+        {
+            if (count == 0)
+            {
+                continue;
+            }
+
+            var probability = count / total;
+            entropy -= probability * Math.Log2(probability);
+        }
+
+        return entropy;
+    }
+
+    private static bool IsUnsafeRelative(string relativePath) =>
+        relativePath.StartsWith("../", StringComparison.Ordinal)
+        || relativePath.Contains("/../", StringComparison.Ordinal)
+        || relativePath == "..";
+
+    private static DateTimeOffset ModifiedUtc(FileSystemInfo info)
+    {
+        var utc = info.LastWriteTimeUtc;
+        if (utc.Kind != DateTimeKind.Utc)
+        {
+            utc = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+        }
+
+        return new DateTimeOffset(utc);
+    }
+
+    private static void RestoreWriteTime(string path, DateTimeOffset modified, bool isDirectory)
+    {
+        if (modified.Year < 1980)
+        {
+            return;
+        }
+
+        try
+        {
+            if (isDirectory)
+            {
+                Directory.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+            }
+            else
+            {
+                File.SetLastWriteTimeUtc(path, modified.UtcDateTime);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+        {
+            // La fecha es metadato: extraer el contenido sigue siendo válido.
         }
     }
 
