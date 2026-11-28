@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using IBEGA.Kompressor.Core.Exceptions;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 using IBEGA.Kompressor.App.ViewModels;
 using IBEGA.Kompressor.Infrastructure;
@@ -16,12 +17,27 @@ namespace IBEGA.Kompressor.App;
 /// </summary>
 public partial class App : Application
 {
+    private static readonly object PendingGate = new();
+    private static readonly List<string> PendingFiles = [];
+
     private readonly IHost _host;
+
     public static Window? MainWindow { get; private set; }
 
     public static IServiceProvider Services { get; private set; } = null!;
 
-    public static string? PendingIbkPath { get; private set; }
+    public static event Action? ExternalFilesArrived;
+
+    public static string? PendingIbkPath
+    {
+        get
+        {
+            lock (PendingGate)
+            {
+                return PendingFiles.FirstOrDefault(IsIbkPath);
+            }
+        }
+    }
 
     public App()
     {
@@ -57,9 +73,12 @@ public partial class App : Application
         StartupLog.Write("OnLaunched");
         try
         {
-            CaptureLaunchIbk();
+            DeliverExternalFiles(SingleInstance.CurrentProcessFiles());
+            DeliverExternalFiles(InstanceFileHandoff.ReceiveAll());
+
             var settingsService = Services.GetRequiredService<ISettingsService>();
             await settingsService.LoadAsync();
+            var settingsWarning = settingsService.LoadWarning;
 
             var tempManager = Services.GetRequiredService<ITempFileManager>();
             tempManager.CleanupOrphans();
@@ -70,48 +89,126 @@ public partial class App : Application
             MainWindow.Activate();
             StartupLog.Write("MainWindow activated");
             TryApplyIbegaBrand();
+
+            if (!string.IsNullOrEmpty(settingsWarning))
+            {
+                StartupLog.Write(settingsWarning);
+                UserNotice.Show(settingsWarning, NoticeKind.Warning);
+            }
         }
         catch (Exception ex)
         {
             StartupLog.Write(ex, "OnLaunched");
+            WriteStartupCrashLog(ex);
             try
             {
-                var logDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "IBEGA-Kompressor");
-                Directory.CreateDirectory(logDir);
-                File.WriteAllText(Path.Combine(logDir, "startup_crash.log"), ex.ToString());
+                UserNotice.Show(
+                    "IBEGA Kompressor no pudo iniciar y se va a cerrar.\n\n"
+                    + ex.Message
+                    + "\n\nDetalle: "
+                    + StartupCrashLogPath(),
+                    NoticeKind.Error);
             }
-            catch
+            catch (Exception noticeEx)
             {
-                // Last-resort: do not rethrow from the crash logger.
+                StartupLog.Write(noticeEx, "OnLaunched notice");
             }
+
+            ShutdownAfterLaunchFailure();
         }
     }
 
     public static string? TakePendingIbkPath()
     {
-        var path = PendingIbkPath;
-        PendingIbkPath = null;
-        return path;
+        lock (PendingGate)
+        {
+            var index = PendingFiles.FindIndex(IsIbkPath);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var path = PendingFiles[index];
+            PendingFiles.RemoveAt(index);
+            return path;
+        }
     }
 
-    private static void CaptureLaunchIbk()
+    public static IReadOnlyList<string> TakePendingLaunchFiles()
     {
-        foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+        lock (PendingGate)
         {
-            if (arg.StartsWith("-", StringComparison.Ordinal))
+            if (PendingFiles.Count == 0)
             {
-                continue;
+                return [];
             }
 
-            if (File.Exists(arg) && arg.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase))
+            var copy = PendingFiles.ToArray();
+            PendingFiles.Clear();
+            return copy;
+        }
+    }
+
+    public static void DeliverExternalFiles(IEnumerable<string> paths)
+    {
+        var added = false;
+        lock (PendingGate)
+        {
+            foreach (var path in paths)
             {
-                PendingIbkPath = Path.GetFullPath(arg);
-                StartupLog.Write("launch ibk " + PendingIbkPath);
-                return;
+                if (string.IsNullOrWhiteSpace(path) || !SingleInstance.TryNormalizeExistingPath(path, out var full))
+                {
+                    continue;
+                }
+
+                if (PendingFiles.Contains(full, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                PendingFiles.Add(full);
+                added = true;
+                StartupLog.Write("queued " + full);
             }
         }
+
+        if (added)
+        {
+            RaiseExternalFiles();
+        }
+    }
+
+    public static void BringMainWindowToFront()
+    {
+        var window = MainWindow;
+        if (window is null)
+        {
+            return;
+        }
+
+        void Activate()
+        {
+            try
+            {
+                window.Activate();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SwRestore);
+                NativeMethods.SetForegroundWindow(hwnd);
+            }
+            catch (Exception ex)
+            {
+                StartupLog.Write(ex, "foreground");
+            }
+        }
+
+        var queue = window.DispatcherQueue;
+        if (queue.HasThreadAccess)
+        {
+            Activate();
+            return;
+        }
+
+        queue.TryEnqueue(Activate);
     }
 
     /// <summary>
@@ -134,10 +231,115 @@ public partial class App : Application
         return new BitmapImage(new Uri(Path.GetFullPath(path), UriKind.Absolute));
     }
 
+    private static void RaiseExternalFiles()
+    {
+        void Raise()
+        {
+            try
+            {
+                ExternalFilesArrived?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                StartupLog.Write(ex, "ExternalFilesArrived");
+            }
+        }
+
+        var window = MainWindow;
+        if (window is null)
+        {
+            Raise();
+            return;
+        }
+
+        var queue = window.DispatcherQueue;
+        if (queue.HasThreadAccess)
+        {
+            Raise();
+            return;
+        }
+
+        queue.TryEnqueue(Raise);
+    }
+
+    private static bool IsIbkPath(string path)
+        => path.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase);
+
+    private void ShutdownAfterLaunchFailure()
+    {
+        Environment.ExitCode = 1;
+        StartupLog.Write("OnLaunched failed; closing");
+        try
+        {
+            MainWindow?.Close();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "close after launch failure");
+        }
+
+        try
+        {
+            Exit();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex, "Application.Exit");
+        }
+
+        // Si Exit() no llega a vaciar la cola de mensajes, el proceso no puede quedarse sin ventana.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            Environment.Exit(Environment.ExitCode == 0 ? 1 : Environment.ExitCode);
+        });
+    }
+
+    private static string StartupCrashLogPath()
+        => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "IBEGA-Kompressor",
+            "startup_crash.log");
+
+    private static void WriteStartupCrashLog(Exception ex)
+    {
+        try
+        {
+            var path = StartupCrashLogPath();
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(path, ex.ToString());
+        }
+        catch
+        {
+            // Last-resort: do not rethrow from the crash logger.
+        }
+    }
+
     private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
-        StartupLog.Write(e.Exception, "UnhandledException " + e.Message);
-        e.Handled = true;
+        var exception = e.Exception;
+        StartupLog.Write(exception, "UnhandledException " + e.Message);
+        WriteStartupCrashLog(exception);
+
+        var recoverable = ExceptionRecovery.IsRecoverable(exception);
+        try
+        {
+            var text = recoverable
+                ? "Algo falló, pero se puede seguir usando la aplicación.\n\n" + exception.Message
+                : "Error irrecuperable. IBEGA Kompressor se va a cerrar.\n\n" + exception.Message;
+            UserNotice.Show(text, recoverable ? NoticeKind.Warning : NoticeKind.Error);
+        }
+        catch (Exception noticeEx)
+        {
+            StartupLog.Write(noticeEx, "UnhandledException notice");
+        }
+
+        e.Handled = recoverable;
     }
 
     private void TryApplyIbegaBrand()

@@ -16,6 +16,7 @@ public sealed partial class MainPage : Page
 {
     private readonly MainViewModel _viewModel;
     private readonly ISettingsService _settingsService;
+    private readonly SemaphoreSlim _pendingGate = new(1, 1);
 
     public MainPage()
     {
@@ -32,6 +33,7 @@ public sealed partial class MainPage : Page
         ProtectCheckBox.IsChecked = _viewModel.ProtectWithPassword;
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
         UpdateEmptyState();
+        App.ExternalFilesArrived += OnExternalFilesArrived;
         Unloaded += OnUnloaded;
     }
 
@@ -44,20 +46,77 @@ public sealed partial class MainPage : Page
         _ = TryOpenPendingIbkAsync();
     }
 
+    private void OnExternalFilesArrived()
+    {
+        _ = TryOpenPendingIbkAsync();
+    }
+
     private async Task TryOpenPendingIbkAsync()
     {
-        var path = App.TakePendingIbkPath();
-        if (string.IsNullOrEmpty(path))
+        await _pendingGate.WaitAsync();
+        try
         {
-            return;
-        }
+            var paths = App.TakePendingLaunchFiles();
+            if (paths.Count == 0)
+            {
+                return;
+            }
 
-        _viewModel.Password = ProtectPasswordBox.Password;
-        await _viewModel.ExtractArchiveAsync(path);
+            var files = paths.Where(File.Exists).ToList();
+            var folders = paths.Where(Directory.Exists).ToList();
+            var archives = files.Where(IsIbk).ToList();
+            var toCompress = files.Where(path => !IsIbk(path)).ToList();
+
+            _viewModel.Password = ProtectPasswordBox.Password;
+            foreach (var archive in archives)
+            {
+                await _viewModel.ExtractArchiveAsync(archive);
+            }
+
+            if (toCompress.Count == 0 && folders.Count == 0)
+            {
+                UpdateButtonStates();
+                return;
+            }
+
+            var outputDir = await GetOutputDirectoryAsync(GetWindowHandle());
+            if (outputDir == null)
+            {
+                ResultInfoBar.Severity = InfoBarSeverity.Warning;
+                ResultInfoBar.Title = "Falta la carpeta de destino";
+                ResultInfoBar.Message = "Elige dónde guardar para añadir los archivos recibidos.";
+                ResultInfoBar.IsOpen = true;
+                return;
+            }
+
+            if (toCompress.Count > 0)
+            {
+                await _viewModel.AddFilesAsync(toCompress, outputDir);
+            }
+
+            foreach (var folder in folders)
+            {
+                _viewModel.AddFolder(folder, outputDir);
+            }
+
+            UpdateButtonStates();
+        }
+        catch (Exception ex)
+        {
+            ShowUserError(ex);
+        }
+        finally
+        {
+            _pendingGate.Release();
+        }
     }
+
+    private static bool IsIbk(string path)
+        => path.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase);
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        App.ExternalFilesArrived -= OnExternalFilesArrived;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Unloaded -= OnUnloaded;
     }
@@ -91,32 +150,39 @@ public sealed partial class MainPage : Page
     private async void OnDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        try
         {
-            return;
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            var items = await e.DataView.GetStorageItemsAsync();
+            if (items.Count == 0) return;
+
+            var hwnd = GetWindowHandle();
+            var outputDir = await GetOutputDirectoryAsync(hwnd);
+            if (outputDir == null) return;
+
+            var files = items.OfType<StorageFile>().Select(f => f.Path).ToList();
+            var folders = items.OfType<StorageFolder>().Select(f => f.Path).ToList();
+
+            if (files.Count > 0)
+            {
+                await _viewModel.AddFilesAsync(files, outputDir);
+            }
+
+            foreach (var folder in folders)
+            {
+                _viewModel.AddFolder(folder, outputDir);
+            }
+
+            UpdateButtonStates();
         }
-
-        var items = await e.DataView.GetStorageItemsAsync();
-        if (items.Count == 0) return;
-
-        var hwnd = GetWindowHandle();
-        var outputDir = await GetOutputDirectoryAsync(hwnd);
-        if (outputDir == null) return;
-
-        var files = items.OfType<StorageFile>().Select(f => f.Path).ToList();
-        var folders = items.OfType<StorageFolder>().Select(f => f.Path).ToList();
-
-        if (files.Count > 0)
+        catch (Exception ex)
         {
-            await _viewModel.AddFilesAsync(files, outputDir);
+            ShowUserError(ex);
         }
-
-        foreach (var folder in folders)
-        {
-            _viewModel.AddFolder(folder, outputDir);
-        }
-
-        UpdateButtonStates();
     }
 
     private async void OnSelectFilesClick(object sender, RoutedEventArgs e)
@@ -195,18 +261,25 @@ public sealed partial class MainPage : Page
 
     private async void OnExtractClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FileOpenPicker();
-        var hwnd = GetWindowHandle();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-        picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-        picker.FileTypeFilter.Add(".ibk");
-        picker.FileTypeFilter.Add("*");
+        try
+        {
+            var picker = new FileOpenPicker();
+            var hwnd = GetWindowHandle();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add(".ibk");
+            picker.FileTypeFilter.Add("*");
 
-        var file = await picker.PickSingleFileAsync();
-        if (file == null) return;
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
 
-        _viewModel.Password = ProtectPasswordBox.Password;
-        await _viewModel.ExtractArchiveAsync(file.Path);
+            _viewModel.Password = ProtectPasswordBox.Password;
+            await _viewModel.ExtractArchiveAsync(file.Path);
+        }
+        catch (Exception ex)
+        {
+            ShowUserError(ex);
+        }
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)
@@ -220,6 +293,18 @@ public sealed partial class MainPage : Page
     }
 
     private async void OnCompressClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await CompressClickedAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowUserError(ex);
+        }
+    }
+
+    private async Task CompressClickedAsync()
     {
         UpdateButtonStates();
         await _viewModel.CompressAllCommand.ExecuteAsync(null);
@@ -243,6 +328,15 @@ public sealed partial class MainPage : Page
         var resultText = difference >= 0 ? "Ahorro" : "Incremento";
 
         ResultInfoBar.Message = $"Original: {FormatBytes(totalOriginal)} → Final: {FormatBytes(totalCompressed)} · {resultText}: {percentage:0.##}%";
+    }
+
+    private void ShowUserError(Exception ex)
+    {
+        StartupLog.Write(ex, "MainPage");
+        ResultInfoBar.Severity = InfoBarSeverity.Error;
+        ResultInfoBar.Title = "No se pudo completar la operación";
+        ResultInfoBar.Message = ex.Message;
+        ResultInfoBar.IsOpen = true;
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
