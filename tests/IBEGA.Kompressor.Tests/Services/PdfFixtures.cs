@@ -199,6 +199,49 @@ internal static class PdfFixtures
         WriteDocument(path, objects, "/Root 1 0 R");
     }
 
+    public static void WriteMarkedJpeg(string path, byte[] jpeg)
+    {
+        var content = Encoding.ASCII.GetBytes(new string('Q', 12000));
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>")),
+                (4, 0, StreamBytes(4, 0, $"<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {jpeg.Length.ToString(CultureInfo.InvariantCulture)} >>", jpeg)),
+                (5, 0, StreamBytes(5, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content))
+            ],
+            "/Root 1 0 R");
+    }
+
+    public static void WriteFlateImage(string path, string colorSpace, byte[] pixels, int width, int height, string extraDictionary = "")
+    {
+        byte[] flate;
+        using (var packed = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                zlib.Write(pixels);
+            }
+
+            flate = packed.ToArray();
+        }
+
+        var content = Encoding.ASCII.GetBytes(new string('Q', 8000));
+        var dictionary =
+            $"<< /Type /XObject /Subtype /Image /Width {width.ToString(CultureInfo.InvariantCulture)} /Height {height.ToString(CultureInfo.InvariantCulture)} /ColorSpace {colorSpace} /BitsPerComponent 8 /Filter /FlateDecode /Length {flate.Length.ToString(CultureInfo.InvariantCulture)} {extraDictionary}>>";
+        WriteDocument(
+            path,
+            [
+                (1, 0, ObjectBytes(1, 0, "<< /Type /Catalog /Pages 2 0 R >>")),
+                (2, 0, ObjectBytes(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")),
+                (3, 0, ObjectBytes(3, 0, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>")),
+                (4, 0, StreamBytes(4, 0, dictionary, flate)),
+                (5, 0, StreamBytes(5, 0, "<< /Length " + content.Length.ToString(CultureInfo.InvariantCulture) + " >>", content))
+            ],
+            "/Root 1 0 R");
+    }
+
     private static byte[] ObjectBytes(int number, int generation, string dictionary)
         => Encoding.ASCII.GetBytes($"{number.ToString(CultureInfo.InvariantCulture)} {generation.ToString(CultureInfo.InvariantCulture)} obj\n{dictionary}\nendobj\n");
 

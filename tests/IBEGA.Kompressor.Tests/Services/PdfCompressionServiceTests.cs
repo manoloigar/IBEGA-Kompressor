@@ -93,7 +93,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
         var result = await _service.CompressAsync(
             [input],
             output,
-            CompressionOptions.FromPower(CompressionPower.Balanced));
+            CompressionOptions.FromPower(CompressionPower.Maximum));
 
         Assert.True(result.Success, result.ErrorMessage);
         Assert.True(
@@ -422,6 +422,155 @@ public sealed class PdfCompressionServiceTests : IDisposable
         }
 
         document.Save(path);
+    }
+
+    [Fact]
+    public void LossyJpegQualities_MatchPowerMode()
+    {
+        Assert.Empty(PdfUnfilteredStreamCompressor.LossyJpegQualities(90));
+        Assert.Empty(PdfUnfilteredStreamCompressor.LossyJpegQualities(80));
+        Assert.False(PdfUnfilteredStreamCompressor.AllowsFlatePhotoToJpeg(90));
+
+        var balanced = PdfUnfilteredStreamCompressor.LossyJpegQualities(55);
+        Assert.Equal([80], balanced);
+        Assert.All(balanced, quality => Assert.True(quality >= 80));
+        Assert.False(PdfUnfilteredStreamCompressor.AllowsFlatePhotoToJpeg(55));
+
+        var maximum = PdfUnfilteredStreamCompressor.LossyJpegQualities(10);
+        Assert.Equal([10], maximum);
+        Assert.DoesNotContain(40, maximum);
+        Assert.DoesNotContain(22, maximum);
+        Assert.True(PdfUnfilteredStreamCompressor.AllowsFlatePhotoToJpeg(10));
+        Assert.True(PdfUnfilteredStreamCompressor.AllowsFlatePhotoToJpeg(25));
+        Assert.False(PdfUnfilteredStreamCompressor.AllowsFlatePhotoToJpeg(26));
+    }
+
+    [Fact]
+    public void LooksLikePhotograph_RejectsFlatDiagramsAndAcceptsNoise()
+    {
+        var flat = new byte[64 * 64];
+        Array.Fill(flat, (byte)40);
+        Assert.False(PdfUnfilteredStreamCompressor.LooksLikePhotograph(flat, 1));
+
+        var photo = new byte[64 * 64];
+        for (var index = 0; index < photo.Length; index++)
+        {
+            photo[index] = (byte)((index * 37) ^ (index >> 3));
+        }
+
+        Assert.True(PdfUnfilteredStreamCompressor.LooksLikePhotograph(photo, 1));
+    }
+
+    [Fact]
+    public async Task CompressAsync_Fast_DoesNotRecodeJpeg()
+    {
+        var jpeg = MarkedJpeg();
+        var input = Path.Combine(_testDir, "fast-jpeg.pdf");
+        PdfFixtures.WriteMarkedJpeg(input, jpeg);
+        var output = Path.Combine(_testDir, "fast-jpeg-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Fast));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+        var rewritten = await File.ReadAllBytesAsync(output);
+        Assert.True(rewritten.AsSpan().IndexOf("IBEGA-JPEG-MARK"u8) >= 0);
+    }
+
+    [Fact]
+    public async Task CompressAsync_CmykAndMaskedImages_StayIntact()
+    {
+        var noisy = new byte[32 * 32 * 4];
+        for (var index = 0; index < noisy.Length; index++)
+        {
+            noisy[index] = (byte)((index * 19) ^ (index >> 2));
+        }
+
+        var input = Path.Combine(_testDir, "cmyk.pdf");
+        PdfFixtures.WriteFlateImage(input, "/DeviceCMYK", noisy, 32, 32);
+        var output = Path.Combine(_testDir, "cmyk-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        var rewritten = await File.ReadAllTextAsync(output);
+        Assert.Contains("/DeviceCMYK", rewritten);
+        Assert.Contains("/FlateDecode", rewritten);
+        Assert.DoesNotContain("/DCTDecode", rewritten);
+        await AssertPdfIsStructurallyValidAsync(output);
+
+        var masked = Path.Combine(_testDir, "mask.pdf");
+        PdfFixtures.WriteFlateImage(masked, "/DeviceGray", noisy[..(32 * 32)], 32, 32, "/SMask 6 0 R ");
+        var maskedOut = Path.Combine(_testDir, "mask-out.pdf");
+        var maskedResult = await _service.CompressAsync(
+            [masked],
+            maskedOut,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+        Assert.True(maskedResult.Success, maskedResult.ErrorMessage);
+        var maskedText = await File.ReadAllTextAsync(maskedOut);
+        Assert.Contains("/SMask", maskedText);
+        Assert.Contains("/FlateDecode", maskedText);
+        Assert.DoesNotContain("/DCTDecode", maskedText);
+    }
+
+    [Fact]
+    public async Task CompressAsync_GrayPhoto_DoesNotStayDeviceGrayWhenEncodedAsJpeg()
+    {
+        var pixels = new byte[64 * 64];
+        for (var index = 0; index < pixels.Length; index++)
+        {
+            pixels[index] = (byte)(index % 251);
+        }
+
+        var input = Path.Combine(_testDir, "gray.pdf");
+        PdfFixtures.WriteFlateImage(input, "/DeviceGray", pixels, 64, 64);
+        var output = Path.Combine(_testDir, "gray-out.pdf");
+
+        var result = await _service.CompressAsync(
+            [input],
+            output,
+            CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        var rewritten = await File.ReadAllTextAsync(output);
+        var encodedAsJpeg = rewritten.Contains("/DCTDecode", StringComparison.Ordinal);
+        if (encodedAsJpeg)
+        {
+            Assert.Contains("/DeviceRGB", rewritten);
+            Assert.DoesNotContain("/DeviceGray", rewritten);
+        }
+        else
+        {
+            Assert.Contains("/DeviceGray", rewritten);
+            Assert.Contains("/FlateDecode", rewritten);
+        }
+
+        await AssertPdfIsStructurallyValidAsync(output);
+    }
+
+    private static byte[] MarkedJpeg()
+    {
+        var body = Convert.FromHexString(
+            "FFD8FFE000104A46494600010101004800480000FFDB004300080606070605080707070909080A0C140D0C0B0B0C1912130F141D1A1F1E1D1A1C1C20242E2720222C231C1C2837292C30313434341F27393D38323C2E333432FFC0000B080001000101011100FFC40014100100000000000000000000000000000000FFDA00080001000100003F00FBFFD9");
+        var comment = "IBEGA-JPEG-MARK"u8.ToArray();
+        var segment = new byte[4 + comment.Length];
+        segment[0] = 0xFF;
+        segment[1] = 0xFE;
+        segment[2] = (byte)((comment.Length + 2) >> 8);
+        segment[3] = (byte)((comment.Length + 2) & 0xFF);
+        comment.CopyTo(segment, 4);
+        var jpeg = new byte[2 + segment.Length + body.Length - 2];
+        jpeg[0] = 0xFF;
+        jpeg[1] = 0xD8;
+        segment.CopyTo(jpeg, 2);
+        body.AsSpan(2).CopyTo(jpeg.AsSpan(2 + segment.Length));
+        return jpeg;
     }
 
     private static string Percent(long size, long original)

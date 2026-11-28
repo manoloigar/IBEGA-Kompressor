@@ -295,7 +295,7 @@ internal static class PdfUnfilteredStreamCompressor
                 return jpeg;
             }
 
-            if (quality <= 60)
+            if (AllowsFlatePhotoToJpeg(quality))
             {
                 var fromFlate = await TryRecompressFlateImageAsync(
                         original,
@@ -382,9 +382,7 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var header = Encoding.ASCII.GetString(dict);
-        IEnumerable<int> attempts = descend
-            ? QualityAttempts(quality)
-            : new[] { Math.Clamp(quality, 1, 100) };
+        var attempts = descend ? LossyJpegQualities(quality) : LossyJpegQualities(quality).Take(1);
         foreach (var attempt in attempts)
         {
             var recompressedJpeg = await jpegRecompress(raw, attempt, cancellationToken).ConfigureAwait(false);
@@ -419,6 +417,10 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         var header = Encoding.ASCII.GetString(dict);
+        if (SkipsLossyImage(header))
+        {
+            return null;
+        }
         if (!TryGetIntEntry(header, "/Width", out var width) || !TryGetIntEntry(header, "/Height", out var height))
         {
             return null;
@@ -443,6 +445,11 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         if (pixels.Length != width * height * components)
+        {
+            return null;
+        }
+
+        if (!LooksLikePhotograph(pixels, components))
         {
             return null;
         }
@@ -473,8 +480,7 @@ internal static class PdfUnfilteredStreamCompressor
             }
         }
 
-        var attempt = Math.Min(quality, 40);
-        var jpeg = await WinRtJpegBytesRecompressor.EncodeBgraAsync(bgra, width, height, attempt, cancellationToken)
+        var jpeg = await WinRtJpegBytesRecompressor.EncodeBgraAsync(bgra, width, height, Math.Clamp(quality, 1, 100), cancellationToken)
             .ConfigureAwait(false);
         if (jpeg == null || jpeg.Length >= raw.Length)
         {
@@ -482,21 +488,134 @@ internal static class PdfUnfilteredStreamCompressor
         }
 
         header = header.Replace("/FlateDecode", "/DCTDecode", StringComparison.Ordinal);
+        if (components == 1)
+        {
+            // El JPEG de WinRT sale en tres canales. Dejar /DeviceGray
+            // haría que el visor leyera mal la imagen.
+            header = ReplacePdfName(header, "/DeviceGray", "/DeviceRGB");
+        }
+
         return BuildStreamObject(ReplaceLength(header, jpeg.Length), jpeg);
     }
 
+    /// <summary>
+    /// Una pasada por calidad pedida. Rápida, Equilibrada y Máxima no
+    /// vuelven a renderizar el PDF a 40 y a 22.
+    /// </summary>
     private static IEnumerable<int> QualityAttempts(int quality)
     {
         yield return Math.Clamp(quality, 1, 100);
-        if (quality > 40)
+    }
+
+    /// <summary>
+    /// Calidades JPEG con pérdida. Rápida no recodifica. Equilibrada no
+    /// baja de 80. Máxima usa la calidad pedida, que ya es baja.
+    /// </summary>
+    internal static int[] LossyJpegQualities(int quality)
+    {
+        if (quality >= 80)
         {
-            yield return 40;
+            return [];
         }
 
-        if (quality > 22)
+        if (quality > 25)
         {
-            yield return 22;
+            return [Math.Max(quality, 80)];
         }
+
+        return [Math.Clamp(quality, 1, 100)];
+    }
+
+    internal static bool AllowsFlatePhotoToJpeg(int quality) => quality <= 25;
+
+    internal static bool LooksLikePhotograph(ReadOnlySpan<byte> pixels, int components)
+    {
+        if (components is not (1 or 3) || pixels.Length < components)
+        {
+            return false;
+        }
+
+        var count = pixels.Length / components;
+        var step = Math.Max(1, count / 4096);
+        var histogram = new int[256];
+        var colors = new HashSet<int>();
+        var samples = 0;
+        for (var pixel = 0; pixel < count; pixel += step)
+        {
+            var offset = pixel * components;
+            int luminance;
+            int key;
+            if (components == 1)
+            {
+                luminance = pixels[offset];
+                key = luminance;
+            }
+            else
+            {
+                luminance = (pixels[offset] + pixels[offset + 1] + pixels[offset + 2]) / 3;
+                key = (pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2];
+            }
+
+            histogram[luminance]++;
+            samples++;
+            if (colors.Count < 4096)
+            {
+                colors.Add(key);
+            }
+        }
+
+        if (samples == 0)
+        {
+            return false;
+        }
+
+        double entropy = 0;
+        for (var bin = 0; bin < histogram.Length; bin++)
+        {
+            if (histogram[bin] == 0)
+            {
+                continue;
+            }
+
+            var probability = histogram[bin] / (double)samples;
+            entropy -= probability * Math.Log2(probability);
+        }
+
+        // Una foto reparte muchos tonos (cerca de 6-8 bits). Un diagrama
+        // o una captura se queda en pocos colores y poca entropía.
+        return entropy >= 6.0 && colors.Count >= 64;
+    }
+
+    private static bool SkipsLossyImage(string header)
+        => PdfSyntax.ContainsName(header, "/DeviceCMYK")
+            || PdfSyntax.ContainsName(header, "/Indexed")
+            || PdfSyntax.ContainsName(header, "/Decode")
+            || PdfSyntax.ContainsName(header, "/SMask")
+            || PdfSyntax.ContainsName(header, "/Mask")
+            || PdfSyntax.ContainsName(header, "/JBIG2Decode")
+            || PdfSyntax.ContainsName(header, "/CCITTFaxDecode");
+
+    private static string ReplacePdfName(string text, string name, string replacement)
+    {
+        var index = 0;
+        while (index < text.Length)
+        {
+            var found = text.IndexOf(name, index, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return text;
+            }
+
+            var after = found + name.Length;
+            if (after >= text.Length || !char.IsLetterOrDigit(text[after]))
+            {
+                return text[..found] + replacement + text[after..];
+            }
+
+            index = after;
+        }
+
+        return text;
     }
 
     private static bool TryGetStreamPayload(
