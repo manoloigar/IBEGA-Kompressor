@@ -1,18 +1,20 @@
 using Windows.Graphics.Imaging;
 using Windows.Storage;
+using Windows.Storage.Streams;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
-/// Convierte TIFF a PNG localmente. El original no se toca; si no hay ahorro, se descarta.
+/// Recodifica un TIFF, con todas sus páginas, usando Deflate (ZIP) o LZW.
+/// Si no se pueden conservar todas las páginas, rechaza el archivo.
 /// </summary>
 public sealed class TiffCompressionService : ICompressionService, IOutputFormatRewrite
 {
     public FileCategory SupportedCategory => FileCategory.Image;
 
-    public string OutputExtension => ".png";
+    public string OutputExtension => ".tif";
 
     public async Task<CompressionResult> CompressAsync(
         IReadOnlyList<string> inputPaths,
@@ -32,6 +34,7 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
 
         var inputPath = inputPaths[0];
         var inputInfo = new FileInfo(inputPath);
+        uint frameCount = 0;
 
         try
         {
@@ -54,17 +57,34 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
             using (var inputStream = await inputFile.OpenAsync(FileAccessMode.Read))
             using (var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite))
             {
-                outputStream.Size = 0;
                 var decoder = await BitmapDecoder.CreateAsync(inputStream);
+                frameCount = decoder.FrameCount;
                 cancellationToken.ThrowIfCancellationRequested();
+                if (frameCount == 0)
+                {
+                    throw new InvalidDataException("El TIFF no contiene páginas.");
+                }
 
-                using var bitmap = await decoder.GetSoftwareBitmapAsync();
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
-                encoder.SetSoftwareBitmap(bitmap);
-                await encoder.FlushAsync();
+                var pages = await ReadPagesAsync(decoder, frameCount, cancellationToken);
+                var encoded = TiffDeflateWriter.Write(pages);
+                outputStream.Size = 0;
+                outputStream.Seek(0);
+                using var writer = new DataWriter(outputStream);
+                writer.WriteBytes(encoded);
+                await writer.StoreAsync();
+                writer.DetachStream();
+                outputStream.Size = (ulong)encoded.Length;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            var verifiedFrames = await CountFramesAsync(outputPath);
+            if (verifiedFrames != frameCount)
+            {
+                TryDelete(outputPath);
+                return CompressionResult.Failure(
+                    $"El TIFF tiene {frameCount} páginas y el resultado conservó {verifiedFrames}. Se rechazó el archivo para no perder páginas.",
+                    inputInfo.Length);
+            }
 
             var outputSize = new FileInfo(outputPath).Length;
             if (outputSize <= 0 || outputSize >= inputInfo.Length)
@@ -92,6 +112,13 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
         catch (Exception ex)
         {
             TryDelete(outputPath);
+            if (frameCount > 1)
+            {
+                return CompressionResult.Failure(
+                    $"El TIFF tiene {frameCount} páginas y no se pudo conservar todas ({ex.Message}). Se rechazó el archivo para no perder páginas.",
+                    inputInfo.Length);
+            }
+
             return CompressionResult.Failure($"Error durante la compresión TIFF: {ex.Message}", inputInfo.Length);
         }
     }
@@ -101,6 +128,49 @@ public sealed class TiffCompressionService : ICompressionService, IOutputFormatR
         var extension = Path.GetExtension(filePath);
         return string.Equals(extension, ".tif", StringComparison.OrdinalIgnoreCase)
                || string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<TiffDeflateWriter.Page[]> ReadPagesAsync(
+        BitmapDecoder decoder,
+        uint frameCount,
+        CancellationToken cancellationToken)
+    {
+        var pages = new TiffDeflateWriter.Page[frameCount];
+        for (uint index = 0; index < frameCount; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var frame = await decoder.GetFrameAsync(index);
+            using var decoded = await frame.GetSoftwareBitmapAsync();
+            using var bitmap = SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
+            var byteCount = bitmap.PixelWidth * bitmap.PixelHeight * 4;
+            var buffer = new global::Windows.Storage.Streams.Buffer((uint)byteCount);
+            bitmap.CopyToBuffer(buffer);
+            var bgra = new byte[buffer.Length];
+            using (var reader = DataReader.FromBuffer(buffer))
+            {
+                reader.ReadBytes(bgra);
+            }
+
+            var rgb = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 3];
+            for (int source = 0, target = 0; source + 3 < bgra.Length; source += 4)
+            {
+                rgb[target++] = bgra[source + 2];
+                rgb[target++] = bgra[source + 1];
+                rgb[target++] = bgra[source];
+            }
+
+            pages[index] = new TiffDeflateWriter.Page(bitmap.PixelWidth, bitmap.PixelHeight, rgb);
+        }
+
+        return pages;
+    }
+
+    private static async Task<uint> CountFramesAsync(string path)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(path);
+        using var stream = await file.OpenAsync(FileAccessMode.Read);
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        return decoder.FrameCount;
     }
 
     private static void TryDelete(string path)

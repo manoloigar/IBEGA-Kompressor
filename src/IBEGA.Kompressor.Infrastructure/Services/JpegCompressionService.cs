@@ -1,7 +1,7 @@
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
+using Windows.Security.Cryptography;
 using Windows.Storage;
-using Windows.Storage.Streams;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
@@ -9,6 +9,8 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
 /// Compresor JPEG local basado en los códecs nativos de Windows.
+/// Conserva el perfil ICC y la orientación. El resto del EXIF sigue a
+/// <see cref="CompressionOptions.PreserveMetadata"/>.
 /// Nunca conserva un candidato cuyo tamaño sea igual o mayor al original.
 /// </summary>
 public sealed class JpegCompressionService : ICompressionService
@@ -36,7 +38,7 @@ public sealed class JpegCompressionService : ICompressionService
         if (inputInfo.Length > memorySafeBytes)
         {
             return CompressionResult.Failure(
-                "El JPEG supera 48 MB; reencodarlo en memoria no es fiable. Se intenta .ibk.",
+                "El JPEG supera 48 MB; reencodarlo en memoria no es fiable.",
                 inputInfo.Length);
         }
 
@@ -58,14 +60,19 @@ public sealed class JpegCompressionService : ICompressionService
                 Path.GetFileName(outputPath),
                 CreationCollisionOption.ReplaceExisting);
 
+            var sourceBytes = await File.ReadAllBytesAsync(inputPath, cancellationToken);
+            var keepSourceMetadata = options.PreserveMetadata && JpegSegmentEditor.HasExif(sourceBytes);
+            var orientationToSplice = (ushort)1;
+
             using (var inputStream = await inputFile.OpenAsync(FileAccessMode.Read))
             using (var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite))
             {
                 outputStream.Size = 0;
                 var decoder = await BitmapDecoder.CreateAsync(inputStream);
                 cancellationToken.ThrowIfCancellationRequested();
+                var orientation = await BitmapOrientation.ReadAsync(decoder.BitmapProperties);
 
-                using var bitmap = await decoder.GetSoftwareBitmapAsync();
+                using var bitmap = await CopyPixelsIgnoringOrientationAsync(decoder);
                 var encodingOptions = new BitmapPropertySet
                 {
                     ["ImageQuality"] = new BitmapTypedValue(
@@ -79,13 +86,33 @@ public sealed class JpegCompressionService : ICompressionService
                     encodingOptions);
                 encoder.SetSoftwareBitmap(bitmap);
                 await encoder.FlushAsync();
+                orientationToSplice = keepSourceMetadata ? (ushort)1 : orientation;
             }
-            cancellationToken.ThrowIfCancellationRequested();
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (keepSourceMetadata)
+            {
+                JpegSegmentEditor.ApplyPreservedMetadata(sourceBytes, outputPath);
+            }
+            else if (orientationToSplice > 1)
+            {
+                var oriented = JpegSegmentEditor.WithExifAndIcc(
+                    await File.ReadAllBytesAsync(outputPath, cancellationToken),
+                    JpegSegmentEditor.CreateOrientationExif(orientationToSplice),
+                    ReadOnlySpan<byte>.Empty);
+                await File.WriteAllBytesAsync(outputPath, oriented, cancellationToken);
+                JpegSegmentEditor.ApplyIccOnly(sourceBytes, outputPath);
+            }
+            else
+            {
+                JpegSegmentEditor.ApplyIccOnly(sourceBytes, outputPath);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             var outputSize = new FileInfo(outputPath).Length;
             if (outputSize >= inputInfo.Length)
             {
-                File.Delete(outputPath);
+                TryDelete(outputPath);
                 return CompressionResult.Skipped(
                     "El JPEG no se redujo; se descartó el resultado para no aumentar su tamaño.",
                     inputInfo.Length);
@@ -102,12 +129,39 @@ public sealed class JpegCompressionService : ICompressionService
         }
         catch (OperationCanceledException)
         {
+            TryDelete(outputPath);
             return CompressionResult.Failure("La compresión JPEG fue cancelada por el usuario.", inputInfo.Length);
         }
         catch (Exception ex)
         {
+            TryDelete(outputPath);
             return CompressionResult.Failure($"Error durante la compresión JPEG: {ex.Message}", inputInfo.Length);
         }
+    }
+
+    private static async Task<SoftwareBitmap> CopyPixelsIgnoringOrientationAsync(BitmapDecoder decoder)
+    {
+        var data = await decoder.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Ignore,
+            new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        var pixels = data.DetachPixelData();
+        var width = decoder.PixelWidth;
+        var height = decoder.PixelHeight;
+        if ((long)pixels.Length != (long)width * height * 4)
+        {
+            width = decoder.OrientedPixelWidth;
+            height = decoder.OrientedPixelHeight;
+        }
+
+        return SoftwareBitmap.CreateCopyFromBuffer(
+            CryptographicBuffer.CreateFromByteArray(pixels),
+            BitmapPixelFormat.Bgra8,
+            (int)width,
+            (int)height,
+            BitmapAlphaMode.Ignore);
     }
 
     public bool CanProcess(string filePath)
@@ -115,5 +169,20 @@ public sealed class JpegCompressionService : ICompressionService
         var extension = Path.GetExtension(filePath);
         return string.Equals(extension, ".jpg", StringComparison.OrdinalIgnoreCase)
                || string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // best-effort
+        }
     }
 }

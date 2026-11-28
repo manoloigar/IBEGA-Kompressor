@@ -24,9 +24,11 @@ public sealed class CompressionOptions
     public int Quality { get; init; } = 55;
 
     /// <summary>
-    /// Si se debe preservar los metadatos del archivo (EXIF, propiedades, etc.).
+    /// Si se conservan EXIF, GPS y el resto de metadatos descriptivos.
+    /// El perfil ICC y la orientación se conservan aunque este valor sea false.
+    /// Si la orientación no cabe en el archivo de salida, se aplica a los píxeles.
     /// </summary>
-    public bool PreserveMetadata { get; init; } = false;
+    public bool PreserveMetadata { get; init; } = true;
 
     /// <summary>
     /// Contraseña opcional para cifrar el contenedor IBK (AES-256-GCM).
