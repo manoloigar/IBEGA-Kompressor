@@ -144,31 +144,51 @@ public class CompressionFallbackTests : IDisposable
     [Fact]
     public async Task ProcessAsync_Cancellation_DeletesZip()
     {
-        // 1. Arrange
-        var jpgPath = CreateTestFile(".jpg", new byte[1024 * 1024 * 5]); // 5MB to have time to cancel
+        // Un ZIP de ceros termina en menos de 5 ms en el runner de Windows,
+        // así que CancelAfter perdía la carrera y el trabajo quedaba completado.
+        var jpgPath = CreateTestFile(".jpg", [0x01, 0x02, 0x03]);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cts = new CancellationTokenSource();
+        var compressor = new Mock<ICompressionService>();
+        compressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Archive);
+        compressor.Setup(x => x.CanProcess(It.IsAny<string>())).Returns(true);
+        compressor.Setup(x => x.CompressAsync(
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<string>(),
+                It.IsAny<CompressionOptions>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<IProgress<CompressionProgress>>()))
+            .Returns(async (
+                IReadOnlyList<string> _,
+                string compressedPath,
+                CompressionOptions _,
+                CancellationToken token,
+                IProgress<CompressionProgress>? _) =>
+            {
+                await File.WriteAllBytesAsync(compressedPath, [1, 2, 3, 4], token);
+                entered.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return CompressionResult.Successful(compressedPath, 3, 3, string.Empty, string.Empty, TimeSpan.Zero);
+            });
+
         var orchestrator = new CompressionOrchestrator(
             _categorizationService,
             _validationService,
             _tempFileManager,
-            new ICompressionService[] { _zipCompressionService },
-            _zipCompressionService);
+            new ICompressionService[] { compressor.Object },
+            compressor.Object);
 
         var output = Path.Combine(_testDir, "canceled_output.jpg");
-        var job = new CompressionJob { InputPaths = new[] { jpgPath }, OutputPath = output };
+        var job = new CompressionJob { InputPaths = [jpgPath], OutputPath = output };
 
-        var cts = new CancellationTokenSource();
-        
-        // Simular cancelación inyectada para detener en medio del proceso
-        cts.CancelAfter(5); // Muy rápido para intentar que se cancele durante compresión/validación
+        var running = orchestrator.ProcessAsync(job, cancellationToken: cts.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        var result = await running;
 
-        // 2. Act
-        var result = await orchestrator.ProcessAsync(job, cancellationToken: cts.Token);
-
-        // 3. Assert
         Assert.False(result.Success);
         Assert.Equal(CompressionJobStatus.Cancelled, job.Status);
-        
-        // El archivo final .zip NO debe existir (ni como temporal en testdir)
+
         var possibleZipOutput = Path.ChangeExtension(output, ".zip");
         Assert.False(File.Exists(possibleZipOutput));
         Assert.False(File.Exists(output));
