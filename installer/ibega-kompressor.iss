@@ -47,6 +47,13 @@ Root: HKCU; Subkey: "Software\Classes\.ibk"; ValueType: string; ValueName: ""; V
 Root: HKCU; Subkey: "Software\Classes\IBEGA.Kompressor.ibk"; ValueType: string; ValueName: ""; ValueData: "Contenedor IBEGA Kompressor"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\IBEGA.Kompressor.ibk\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExeName},0"
 Root: HKCU; Subkey: "Software\Classes\IBEGA.Kompressor.ibk\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+; Menú contextual del Explorador: archivos ( * ) y carpetas (Directory).
+Root: HKCU; Subkey: "Software\Classes\*\shell\Kompressor"; ValueType: string; ValueName: ""; ValueData: "Comprimir con Kompressor"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\Kompressor"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\Kompressor\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""--compress:%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kompressor"; ValueType: string; ValueName: ""; ValueData: "Comprimir con Kompressor"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kompressor"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Kompressor\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""--compress:%1"""; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent

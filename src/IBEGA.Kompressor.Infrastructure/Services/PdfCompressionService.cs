@@ -59,9 +59,17 @@ public sealed class PdfCompressionService : ICompressionService
                     cancellationToken).ConfigureAwait(false);
             if (rewrite.PassThroughOriginal)
             {
-                // Cifrado o un flujo que superaría el tope al inflarlo.
                 TryDelete(flateCandidate);
                 TryDelete(rebuiltCandidate);
+                if (IsEncryptedPdf(inputPath))
+                {
+                    // Un PDF cifrado no se reescribe: no es un éxito, no hay mejora.
+                    TryDelete(outputPath);
+                    progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
+                    return CompressionResult.Skipped("Sin mejora", inputInfo.Length);
+                }
+
+                // Un flujo que superaría el tope al inflarlo: se conserva el original.
                 File.Copy(inputPath, outputPath, overwrite: true);
                 progress?.Report(new CompressionProgress(Path.GetFileName(inputPath), 1, 1, 1, 1));
                 return CompressionResult.Successful(
@@ -161,6 +169,19 @@ public sealed class PdfCompressionService : ICompressionService
     {
         var extension = Path.GetExtension(filePath);
         return string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsEncryptedPdf(string inputPath)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(inputPath);
+            return PdfDocumentStructure.TryRead(bytes, out var trailer) && trailer.HasEncrypt;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static void ApplyCompressionOptions(PdfDocument document, int quality)

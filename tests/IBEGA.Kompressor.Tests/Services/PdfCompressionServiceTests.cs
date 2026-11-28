@@ -181,7 +181,7 @@ public sealed class PdfCompressionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CompressAsync_EncryptedPdf_PassesThroughUnchanged()
+    public async Task CompressAsync_EncryptedPdf_IsReportedAsNoImprovement()
     {
         var input = Path.Combine(_testDir, "encrypted.pdf");
         PdfFixtures.WriteEncrypted(input);
@@ -193,10 +193,12 @@ public sealed class PdfCompressionServiceTests : IDisposable
             output,
             CompressionOptions.FromPower(CompressionPower.Maximum));
 
-        Assert.True(result.Success, result.ErrorMessage);
-        Assert.Equal(original.Length, result.CompressedSizeBytes);
-        Assert.Equal(original, await File.ReadAllBytesAsync(output));
-        await AssertPdfIsStructurallyValidAsync(output);
+        Assert.False(result.Success);
+        Assert.True(result.WasSkipped);
+        Assert.Equal("Sin mejora", result.ErrorMessage);
+        Assert.Equal(original.Length, result.OriginalSizeBytes);
+        Assert.False(File.Exists(output));
+        Assert.Equal(original, await File.ReadAllBytesAsync(input));
     }
 
     [Fact]

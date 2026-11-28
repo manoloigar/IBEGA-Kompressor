@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using IBEGA.Kompressor.Core.Exceptions;
 using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure.Services;
@@ -43,6 +44,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
 
         var sw = Stopwatch.StartNew();
         string? tempFilePath = null;
+        string? reservedOutput = null;
 
         try
         {
@@ -113,7 +115,8 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             job.Status = CompressionJobStatus.Compressing;
 
             AlignJobOutputExtension(job, service);
-            job.OutputPath = GetAvailableOutputPath(job.OutputPath);
+            reservedOutput = OutputPathAllocator.Shared.Reserve(job.OutputPath);
+            job.OutputPath = reservedOutput;
             var compressionProgress = new Progress<CompressionProgress>(p =>
             {
                 // Mapear progreso de compresión (0.15 - 0.70)
@@ -238,6 +241,11 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         }
         finally
         {
+            if (reservedOutput != null)
+            {
+                OutputPathAllocator.Shared.Release(reservedOutput);
+            }
+
             // SIEMPRE limpiar el archivo temporal
             if (tempFilePath != null)
             {
@@ -337,23 +345,4 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         return size;
     }
 
-    private static string GetAvailableOutputPath(string outputPath)
-    {
-        if (!File.Exists(outputPath)) return outputPath;
-
-        var directory = Path.GetDirectoryName(outputPath) ?? string.Empty;
-        var fileName = Path.GetFileNameWithoutExtension(outputPath);
-        var extension = Path.GetExtension(outputPath);
-        var counter = 1;
-        string candidate;
-
-        do
-        {
-            candidate = Path.Combine(directory, $"{fileName}_{counter}{extension}");
-            counter++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
-    }
 }

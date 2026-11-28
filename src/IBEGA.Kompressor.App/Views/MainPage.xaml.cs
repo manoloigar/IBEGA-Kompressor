@@ -44,6 +44,19 @@ public sealed partial class MainPage : Page
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
         UpdateButtonStates();
         _ = TryOpenPendingIbkAsync();
+        _ = EnqueueShellLaunchAsync();
+    }
+
+    private async Task EnqueueShellLaunchAsync()
+    {
+        var targets = ShellLaunch.TakeCompressTargets();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        await _viewModel.EnqueueShellPathsAsync(targets);
+        UpdateButtonStates();
     }
 
     private void OnExternalFilesArrived()
