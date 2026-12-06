@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Infrastructure.Services;
 
 namespace IBEGA.Kompressor.Tests.Services;
@@ -130,7 +131,10 @@ public sealed class SettingsServiceTests : IDisposable
             OutputDirectory = "deberia-resetearse",
             DefaultQuality = 15,
             Language = "en",
-            OpenOutputFolderWhenDone = true
+            OpenOutputFolderWhenDone = true,
+            GrokModelId = "grok-4.5",
+            RecommendProfileWithGrok = false,
+            SummarizeSavingsWithGrok = false
         };
 
         await service.LoadAsync();
@@ -139,6 +143,9 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Equal("es", service.Language);
         Assert.Equal(55, service.DefaultQuality);
         Assert.False(service.OpenOutputFolderWhenDone);
+        Assert.Equal(GrokModelIds.Default, service.GrokModelId);
+        Assert.True(service.RecommendProfileWithGrok);
+        Assert.True(service.SummarizeSavingsWithGrok);
         Assert.False(string.IsNullOrWhiteSpace(service.LoadWarning));
         Assert.Contains(".bak", service.LoadWarning!);
         Assert.False(File.Exists(_path));
@@ -198,5 +205,45 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Null(reader.LoadWarning);
         Assert.Equal(quality, reader.DefaultQuality);
         Assert.Equal(directory, reader.OutputDirectory);
+    }
+
+    [Fact]
+    public async Task SaveAndLoad_PersistsGrokPreferencesAndOmitsAnyApiKey()
+    {
+        var writer = new SettingsService(_path)
+        {
+            GrokModelId = "grok-4.5",
+            RecommendProfileWithGrok = false,
+            SummarizeSavingsWithGrok = false
+        };
+        await writer.SaveAsync();
+
+        var json = await File.ReadAllTextAsync(_path);
+        Assert.DoesNotContain("apiKey", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("XAI_API_KEY", json);
+        Assert.DoesNotContain("xai-", json, StringComparison.OrdinalIgnoreCase);
+
+        var reader = new SettingsService(_path);
+        await reader.LoadAsync();
+        Assert.Equal("grok-4.5", reader.GrokModelId);
+        Assert.False(reader.RecommendProfileWithGrok);
+        Assert.False(reader.SummarizeSavingsWithGrok);
+    }
+
+    [Fact]
+    public async Task LoadAsync_MissingGrokFields_UsesDefaults()
+    {
+        await File.WriteAllTextAsync(
+            _path,
+            """{"OutputDirectory":"C:\\out","Language":"en","DefaultQuality":40,"OpenOutputFolderWhenDone":true}""");
+
+        var reader = new SettingsService(_path);
+        await reader.LoadAsync();
+
+        Assert.Equal("C:\\out", reader.OutputDirectory);
+        Assert.Equal(40, reader.DefaultQuality);
+        Assert.Equal(GrokModelIds.Default, reader.GrokModelId);
+        Assert.True(reader.RecommendProfileWithGrok);
+        Assert.True(reader.SummarizeSavingsWithGrok);
     }
 }

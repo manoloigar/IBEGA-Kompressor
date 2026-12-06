@@ -20,6 +20,7 @@ public sealed partial class SettingsPage : Page
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         OpenFolderToggle.IsOn = _viewModel.OpenOutputFolderWhenDone;
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
+        BindGrokControls();
         _suppressEvents = false;
     }
 
@@ -57,5 +58,67 @@ public sealed partial class SettingsPage : Page
         }
 
         _viewModel.OpenOutputFolderWhenDone = OpenFolderToggle.IsOn;
+    }
+
+    private void OnGrokModelChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressEvents)
+        {
+            return;
+        }
+
+        _viewModel.GrokModelId = GrokModelBox.Text;
+    }
+
+    private void OnGrokProfileToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+        {
+            return;
+        }
+
+        _viewModel.RecommendProfileWithGrok = GrokProfileToggle.IsOn;
+    }
+
+    private void OnGrokSummaryToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+        {
+            return;
+        }
+
+        _viewModel.SummarizeSavingsWithGrok = GrokSummaryToggle.IsOn;
+    }
+
+    private void OnSaveGrokKeyClick(object sender, RoutedEventArgs e)
+    {
+        var key = GrokKeyBox.Password;
+        if (!_viewModel.TrySaveGrokApiKey(key))
+        {
+            return;
+        }
+
+        GrokKeyBox.Password = string.Empty;
+        BindGrokControls();
+    }
+
+    private void OnClearGrokKeyClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ClearStoredGrokApiKey();
+        GrokKeyBox.Password = string.Empty;
+        BindGrokControls();
+    }
+
+    private void BindGrokControls()
+    {
+        var enabled = _viewModel.GrokControlsEnabled;
+        GrokHintText.Text = _viewModel.GrokHint;
+        GrokModelBox.Text = _viewModel.GrokModelId;
+        GrokModelBox.IsEnabled = enabled;
+        GrokProfileToggle.IsEnabled = enabled;
+        GrokProfileToggle.IsOn = _viewModel.RecommendProfileWithGrok;
+        GrokSummaryToggle.IsEnabled = enabled;
+        GrokSummaryToggle.IsOn = _viewModel.SummarizeSavingsWithGrok;
+        ClearGrokKeyButton.IsEnabled = _viewModel.HasStoredGrokKey;
     }
 }
