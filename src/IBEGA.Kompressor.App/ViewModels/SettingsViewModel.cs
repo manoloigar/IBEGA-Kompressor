@@ -156,7 +156,7 @@ public sealed class SettingsViewModel : ObservableObject
         catch (Exception ex)
         {
             var safe = SecretText.Redact(ex.Message, apiKey);
-            StartupLog.Write(safe, "SettingsViewModel.GrokKey");
+            StartupLog.Write("SettingsViewModel.GrokKey" + Environment.NewLine + safe);
             try
             {
                 UserNotice.Show(
@@ -165,7 +165,10 @@ public sealed class SettingsViewModel : ObservableObject
             }
             catch (Exception noticeEx)
             {
-                StartupLog.Write(SecretText.Redact(noticeEx.Message, apiKey), "SettingsViewModel.GrokKey notice");
+                StartupLog.Write(
+                    "SettingsViewModel.GrokKey notice"
+                    + Environment.NewLine
+                    + SecretText.Redact(noticeEx.Message, apiKey));
             }
 
             return false;
@@ -181,7 +184,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            StartupLog.Write(ex.Message, "SettingsViewModel.GrokKeyClear");
+            StartupLog.Write("SettingsViewModel.GrokKeyClear" + Environment.NewLine + ex.Message);
             try
             {
                 UserNotice.Show(
@@ -190,7 +193,7 @@ public sealed class SettingsViewModel : ObservableObject
             }
             catch (Exception noticeEx)
             {
-                StartupLog.Write(noticeEx.Message, "SettingsViewModel.GrokKeyClear notice");
+                StartupLog.Write("SettingsViewModel.GrokKeyClear notice" + Environment.NewLine + noticeEx.Message);
             }
         }
     }
