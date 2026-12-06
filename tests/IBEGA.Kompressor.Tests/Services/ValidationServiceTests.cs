@@ -1,3 +1,4 @@
+using PdfSharp.Pdf;
 using IBEGA.Kompressor.Core.Models;
 using IBEGA.Kompressor.Infrastructure.Services;
 
@@ -110,9 +111,9 @@ public sealed class ValidationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ValidateHeadersAsync_ReturnsTrueForZipHeaders()
+    public async Task ValidateHeadersAsync_ReturnsTrueForIbkHeaders()
     {
-        var file = CreateTestFileWithBytes("test.zip", [0x50, 0x4B, 0x03, 0x04]);
+        var file = CreateTestFileWithBytes("test.ibk", [0x49, 0x42, 0x4B, 0x31, 0x01]);
         Assert.True(await _sut.ValidateHeadersAsync(file, FileCategory.Archive));
     }
 
@@ -135,15 +136,82 @@ public sealed class ValidationServiceTests : IDisposable
     [Fact]
     public async Task GenerateReportAsync_ValidFile_ReturnsValidReport()
     {
-        var file = CreateTestFileWithBytes("valid.pdf", [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34]);
+        var file = Path.Combine(_testDir, "valid.pdf");
+        PdfFixtures.WriteMinimal(file);
 
         var report = await _sut.GenerateReportAsync(file, FileCategory.Pdf);
 
-        Assert.True(report.IsValid);
+        Assert.True(report.IsValid, string.Join("; ", report.Issues));
         Assert.True(report.HasValidSize);
         Assert.True(report.HasValidHeaders);
         Assert.NotNull(report.Sha256Hash);
         Assert.Empty(report.Issues);
+    }
+
+    [Fact]
+    public async Task GenerateReportAsync_PdfMagicOnly_RejectsMissingStructure()
+    {
+        var file = CreateTestFileWithBytes("magic.pdf", "%PDF-1.4\n"u8.ToArray());
+
+        var report = await _sut.GenerateReportAsync(file, FileCategory.Pdf);
+
+        Assert.False(report.IsValid);
+        Assert.True(report.HasValidHeaders);
+        Assert.Contains(report.Issues, issue => issue.Contains("startxref", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GenerateReportAsync_PdfMissingTrailer_IsInvalid()
+    {
+        var file = Path.Combine(_testDir, "no-trailer.pdf");
+        PdfFixtures.WriteMissingTrailer(file);
+
+        var report = await _sut.GenerateReportAsync(file, FileCategory.Pdf);
+
+        Assert.False(report.IsValid);
+        Assert.Contains(report.Issues, issue => issue.Contains("xref", StringComparison.OrdinalIgnoreCase)
+            || issue.Contains("trailer", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GenerateReportAsync_PdfDuplicateObjectHeader_IsInvalid()
+    {
+        var file = Path.Combine(_testDir, "duplicate.pdf");
+        PdfFixtures.WriteDuplicateObjectHeader(file);
+
+        var report = await _sut.GenerateReportAsync(file, FileCategory.Pdf);
+
+        Assert.False(report.IsValid);
+        Assert.Contains(report.Issues, issue => issue.Contains("duplicada", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void TryValidate_PdfSharpDocument_AcceptsClassicXref()
+    {
+        var file = Path.Combine(_testDir, "pdfsharp.pdf");
+        using (var document = new PdfDocument())
+        {
+            document.Info.Title = "Probe";
+            document.Info.Author = "IBEGA";
+            document.AddPage();
+            document.Save(file);
+        }
+
+        var bytes = File.ReadAllBytes(file);
+        Assert.True(PdfDocumentStructure.TryValidate(bytes, out var error), error);
+    }
+
+    [Fact]
+    public async Task GenerateReportAsync_PdfGenerationMismatch_IsInvalid()
+    {
+        var file = Path.Combine(_testDir, "mismatch.pdf");
+        PdfFixtures.WriteGenerationMismatch(file);
+
+        var report = await _sut.GenerateReportAsync(file, FileCategory.Pdf);
+
+        Assert.False(report.IsValid);
+        Assert.Contains(report.Issues, issue => issue.Contains("xref", StringComparison.OrdinalIgnoreCase)
+            || issue.Contains("cabecera", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

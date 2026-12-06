@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
@@ -8,6 +9,13 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 /// </summary>
 public sealed class SettingsService : ISettingsService
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> SaveGates = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly string _settingsPath;
 
     /// <inheritdoc />
@@ -17,7 +25,13 @@ public sealed class SettingsService : ISettingsService
     public string Language { get; set; } = "es";
 
     /// <inheritdoc />
-    public int DefaultQuality { get; set; } = 80;
+    public int DefaultQuality { get; set; } = 55;
+
+    /// <inheritdoc />
+    public bool OpenOutputFolderWhenDone { get; set; }
+
+    /// <inheritdoc />
+    public string? LoadWarning { get; private set; }
 
     public SettingsService()
     {
@@ -33,8 +47,8 @@ public sealed class SettingsService : ISettingsService
     /// </summary>
     public SettingsService(string settingsFilePath)
     {
-        _settingsPath = settingsFilePath;
-        var dir = Path.GetDirectoryName(settingsFilePath);
+        _settingsPath = Path.GetFullPath(settingsFilePath);
+        var dir = Path.GetDirectoryName(_settingsPath);
         if (!string.IsNullOrEmpty(dir))
         {
             Directory.CreateDirectory(dir);
@@ -44,42 +58,116 @@ public sealed class SettingsService : ISettingsService
     /// <inheritdoc />
     public async Task SaveAsync()
     {
-        var data = new SettingsData
+        var gate = SaveGates.GetOrAdd(_settingsPath, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync().ConfigureAwait(false);
+        var temporary = string.Empty;
+        try
         {
-            OutputDirectory = OutputDirectory,
-            Language = Language,
-            DefaultQuality = DefaultQuality
-        };
+            var data = new SettingsData
+            {
+                OutputDirectory = OutputDirectory,
+                Language = Language,
+                DefaultQuality = DefaultQuality,
+                OpenOutputFolderWhenDone = OpenOutputFolderWhenDone
+            };
 
-        var json = JsonSerializer.Serialize(data, new JsonSerializerOptions
+            var json = JsonSerializer.Serialize(data, JsonOptions);
+            var directory = Path.GetDirectoryName(_settingsPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            temporary = _settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            await File.WriteAllTextAsync(temporary, json).ConfigureAwait(false);
+
+            if (File.Exists(_settingsPath))
+            {
+                File.Replace(temporary, _settingsPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temporary, _settingsPath);
+            }
+        }
+        finally
         {
-            WriteIndented = true
-        });
+            if (!string.IsNullOrEmpty(temporary) && File.Exists(temporary))
+            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (IOException)
+                {
+                    // El temporal no puede impedir que se suelte el candado.
+                }
+            }
 
-        await File.WriteAllTextAsync(_settingsPath, json);
+            gate.Release();
+        }
     }
 
     /// <inheritdoc />
     public async Task LoadAsync()
     {
-        if (!File.Exists(_settingsPath)) return;
+        LoadWarning = null;
+        if (!File.Exists(_settingsPath))
+        {
+            return;
+        }
 
         try
         {
-            var json = await File.ReadAllTextAsync(_settingsPath);
+            var json = await File.ReadAllTextAsync(_settingsPath).ConfigureAwait(false);
             var data = JsonSerializer.Deserialize<SettingsData>(json);
-
-            if (data != null)
+            if (data is null)
             {
-                OutputDirectory = data.OutputDirectory;
-                Language = data.Language ?? "es";
-                DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 80;
+                throw new JsonException("El JSON de ajustes no contiene un objeto.");
+            }
+
+            OutputDirectory = data.OutputDirectory;
+            Language = data.Language ?? "es";
+            DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 55;
+            OpenOutputFolderWhenDone = data.OpenOutputFolderWhenDone;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            BackupCorruptAndUseDefaults(ex);
+        }
+    }
+
+    private void BackupCorruptAndUseDefaults(Exception ex)
+    {
+        var backupPath = _settingsPath + ".bak";
+        var backedUp = false;
+        try
+        {
+            if (File.Exists(_settingsPath))
+            {
+                File.Copy(_settingsPath, backupPath, overwrite: true);
+                File.Delete(_settingsPath);
+                backedUp = true;
             }
         }
-        catch
+        catch (Exception backupEx) when (backupEx is IOException or UnauthorizedAccessException)
         {
-            // Si el archivo está corrupto, usar valores por defecto
+            backedUp = false;
+            ex = new IOException(ex.Message + " " + backupEx.Message, backupEx);
         }
+
+        OutputDirectory = null;
+        Language = "es";
+        DefaultQuality = 55;
+        OpenOutputFolderWhenDone = false;
+        LoadWarning = backedUp
+            ? "El archivo de ajustes estaba dañado. Se guardó una copia "
+                + Path.GetFileName(backupPath)
+                + " y se restauraron los valores predeterminados. "
+                + ex.Message
+            : "El archivo de ajustes estaba dañado y no se pudo guardar la copia .bak. "
+                + "Se usarán los valores predeterminados. "
+                + ex.Message;
     }
 
     private sealed class SettingsData
@@ -87,5 +175,6 @@ public sealed class SettingsService : ISettingsService
         public string? OutputDirectory { get; set; }
         public string? Language { get; set; }
         public int DefaultQuality { get; set; }
+        public bool OpenOutputFolderWhenDone { get; set; }
     }
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using IBEGA.Kompressor.Core.Exceptions;
 using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure.Services;
@@ -43,6 +44,7 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
 
         var sw = Stopwatch.StartNew();
         string? tempFilePath = null;
+        string? reservedOutput = null;
 
         try
         {
@@ -89,14 +91,20 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             progress?.Report(0.10);
 
             // ═══════════════════════════════════════════
-            // PASO 2: Crear archivo temporal
+            // PASO 2: Elegir motor y crear archivo temporal
             // ═══════════════════════════════════════════
-            var service = SelectCompressionService(job.Category, firstPath);
-            var extension = service is ZipCompressionService
-                ? ".zip"
-                : job.InputPaths.Count == 1 && File.Exists(firstPath)
-                    ? Path.GetExtension(firstPath)
-                    : ".zip";
+            // Imagen, PDF y Office no cifran su formato. Con contraseña se usa el
+            // contenedor IBK; si no hay motor capaz de cifrar, no se escribe en claro.
+            var service = SelectCompressionService(job.Category, firstPath, options);
+            if (options.Encrypt && !service.CanEncrypt)
+            {
+                job.Status = CompressionJobStatus.Failed;
+                job.ErrorMessage =
+                    "Hay una contraseña, pero ningún motor puede cifrar este trabajo. No se escribió un archivo en claro.";
+                return CompressionResult.Failure(job.ErrorMessage, job.OriginalSizeBytes);
+            }
+
+            var extension = ResolveOutputExtension(service, job, firstPath);
             tempFilePath = _tempFileManager.CreateTempFile(extension);
 
             progress?.Report(0.15);
@@ -106,14 +114,9 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
             // ═══════════════════════════════════════════
             job.Status = CompressionJobStatus.Compressing;
 
-            service = SelectCompressionService(job.Category, firstPath);
-            
-            // Si vamos a comprimir a ZIP, asegurarnos de que el archivo final tenga extensión .zip
-            if (service is ZipCompressionService && !job.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            {
-                job.OutputPath = Path.ChangeExtension(job.OutputPath, ".zip");
-            }
-            job.OutputPath = GetAvailableOutputPath(job.OutputPath);
+            AlignJobOutputExtension(job, service);
+            reservedOutput = OutputPathAllocator.Shared.Reserve(job.OutputPath);
+            job.OutputPath = reservedOutput;
             var compressionProgress = new Progress<CompressionProgress>(p =>
             {
                 // Mapear progreso de compresión (0.15 - 0.70)
@@ -238,6 +241,11 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         }
         finally
         {
+            if (reservedOutput != null)
+            {
+                OutputPathAllocator.Shared.Release(reservedOutput);
+            }
+
             // SIEMPRE limpiar el archivo temporal
             if (tempFilePath != null)
             {
@@ -253,11 +261,63 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
                || _fallbackService.CanProcess(string.Empty);
     }
 
-    private ICompressionService SelectCompressionService(FileCategory category, string inputPath)
+    private ICompressionService SelectCompressionService(
+        FileCategory category,
+        string inputPath,
+        CompressionOptions options)
     {
+        if (options.Encrypt)
+        {
+            var encrypting = _compressionServices.FirstOrDefault(s => s.CanEncrypt && s.CanProcess(inputPath));
+            if (encrypting == null
+                && _fallbackService.CanEncrypt
+                && _fallbackService.CanProcess(inputPath))
+            {
+                encrypting = _fallbackService;
+            }
+
+            if (encrypting != null)
+            {
+                return encrypting;
+            }
+        }
+
         var service = _compressionServices.FirstOrDefault(s =>
             s.SupportedCategory == category && s.CanProcess(inputPath));
         return service ?? _fallbackService;
+    }
+
+    private static string ResolveOutputExtension(ICompressionService service, CompressionJob job, string firstPath)
+    {
+        if (service is IArchiveContainerService archiveService)
+        {
+            return archiveService.ArchiveExtension;
+        }
+
+        if (service is IOutputFormatRewrite rewrite)
+        {
+            return rewrite.OutputExtension;
+        }
+
+        return job.InputPaths.Count == 1 && File.Exists(firstPath)
+            ? Path.GetExtension(firstPath)
+            : ".ibk";
+    }
+
+    private static void AlignJobOutputExtension(CompressionJob job, ICompressionService service)
+    {
+        if (service is IArchiveContainerService container
+            && !job.OutputPath.EndsWith(container.ArchiveExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            job.OutputPath = Path.ChangeExtension(job.OutputPath, container.ArchiveExtension);
+            return;
+        }
+
+        if (service is IOutputFormatRewrite rewrite
+            && !job.OutputPath.EndsWith(rewrite.OutputExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            job.OutputPath = Path.ChangeExtension(job.OutputPath, rewrite.OutputExtension);
+        }
     }
 
     private static long GetDirectorySize(DirectoryInfo d)
@@ -285,23 +345,4 @@ public sealed class CompressionOrchestrator : ICompressionOrchestrator
         return size;
     }
 
-    private static string GetAvailableOutputPath(string outputPath)
-    {
-        if (!File.Exists(outputPath)) return outputPath;
-
-        var directory = Path.GetDirectoryName(outputPath) ?? string.Empty;
-        var fileName = Path.GetFileNameWithoutExtension(outputPath);
-        var extension = Path.GetExtension(outputPath);
-        var counter = 1;
-        string candidate;
-
-        do
-        {
-            candidate = Path.Combine(directory, $"{fileName}_{counter}{extension}");
-            counter++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
-    }
 }

@@ -22,6 +22,14 @@ IBEGA Kompressor is proprietary software owned by IBEGA Development. This file l
 - **Description:** Settings controls for WinUI.
 - **License:** MIT License (https://github.com/CommunityToolkit/Windows/blob/main/License.md)
 
+### ZstdSharp.Port
+- **Description:** Compresión Zstandard para el contenedor IBK.
+- **License:** MIT License (https://github.com/oleg-st/ZstdSharp)
+
+### PDFsharp
+- **Description:** Recompresión de documentos PDF.
+- **License:** MIT License (https://github.com/empira/PDFsharp/blob/master/LICENSE.md)
+
 ## Testing Frameworks
 
 ### xUnit.net
@@ -33,4 +41,3 @@ IBEGA Kompressor is proprietary software owned by IBEGA Development. This file l
 - **License:** BSD 3-Clause License (https://github.com/moq/moq/blob/main/License.txt)
 
 ---
-*Note: This file will be updated as new compression engines (PDF, Image, etc.) are integrated.*

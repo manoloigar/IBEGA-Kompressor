@@ -129,4 +129,93 @@ public class JpegCompressionServiceTests : IDisposable
         // El servicio debió eliminar el archivo de salida candidato
         Assert.False(File.Exists(outputPath), "El archivo de salida debió ser eliminado.");
     }
+
+    [WindowsCiFact]
+    [Trait("Platform", "Windows")]
+    public async Task CompressAsync_ExifOrientation6AndIcc_KeepsOrientationProfileAndGps()
+    {
+        await AssertJpegMetadataAsync(preserveMetadata: true);
+    }
+
+    [WindowsCiFact]
+    [Trait("Platform", "Windows")]
+    public async Task CompressAsync_PreserveMetadataFalse_DropsGpsAndKeepsOrientationAndIcc()
+    {
+        await AssertJpegMetadataAsync(preserveMetadata: false);
+    }
+
+    private async Task AssertJpegMetadataAsync(bool preserveMetadata)
+    {
+        var icc = CreateIccProfile();
+        var inputPath = await CreateJpegWithMetadataAsync("oriented.jpg", 400, 240, icc);
+        var outputPath = Path.Combine(_testDir, preserveMetadata ? "kept.jpg" : "stripped.jpg");
+
+        var result = await _service.CompressAsync(
+            [inputPath],
+            outputPath,
+            new CompressionOptions { Quality = 10, PreserveMetadata = preserveMetadata });
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(result.CompressedSizeBytes < result.OriginalSizeBytes);
+
+        var outputBytes = await File.ReadAllBytesAsync(outputPath);
+        Assert.Equal(icc, JpegSegmentEditor.ExtractIccProfile(outputBytes));
+
+        var folder = await StorageFolder.GetFolderFromPathAsync(_testDir);
+        var file = await folder.GetFileAsync(Path.GetFileName(outputPath));
+        using var stream = await file.OpenAsync(FileAccessMode.Read);
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        Assert.Equal(400u, decoder.PixelWidth);
+        Assert.Equal(240u, decoder.PixelHeight);
+        Assert.Equal((ushort)6, await ReadOrientationAsync(decoder));
+
+        var gps = await decoder.BitmapProperties.GetPropertiesAsync(["System.GPS.Latitude"]);
+        if (preserveMetadata)
+        {
+            Assert.Equal(ExifOrientation6WithGps, JpegSegmentEditor.ExtractExifPayload(outputBytes));
+        }
+        else
+        {
+            var payload = JpegSegmentEditor.ExtractExifPayload(outputBytes);
+            Assert.NotEqual(ExifOrientation6WithGps, payload);
+            Assert.False(gps.ContainsKey("System.GPS.Latitude"));
+            Assert.True(outputBytes.AsSpan().IndexOf(ExifOrientation6WithGps) < 0);
+        }
+    }
+
+    private async Task<string> CreateJpegWithMetadataAsync(string fileName, int width, int height, byte[] icc)
+    {
+        var path = await CreateValidJpegAsync(fileName, width, height, 255);
+        var merged = JpegSegmentEditor.WithExifAndIcc(await File.ReadAllBytesAsync(path), ExifOrientation6WithGps, icc);
+        await File.WriteAllBytesAsync(path, merged);
+        return path;
+    }
+
+    private static async Task<ushort> ReadOrientationAsync(BitmapDecoder decoder)
+    {
+        var props = await decoder.BitmapProperties.GetPropertiesAsync(["System.Photo.Orientation"]);
+        Assert.True(props.ContainsKey("System.Photo.Orientation"));
+        return Convert.ToUInt16(props["System.Photo.Orientation"].Value);
+    }
+
+    private static byte[] CreateIccProfile()
+    {
+        var profile = new byte[132];
+        profile[0] = 0;
+        profile[1] = 0;
+        profile[2] = 0;
+        profile[3] = 132;
+        profile[36] = (byte)'a';
+        profile[37] = (byte)'c';
+        profile[38] = (byte)'s';
+        profile[39] = (byte)'p';
+        "IBEGA-ICC"u8.CopyTo(profile.AsSpan(80));
+        return profile;
+    }
+
+    /// <summary>
+    /// EXIF big-endian: orientación 6 y GPS 41°23′12″ N, 2°11′0″ E.
+    /// </summary>
+    private static readonly byte[] ExifOrientation6WithGps = Convert.FromHexString(
+        "4578696600004d4d002a00000008000201120003000000010006000088250004000000010000002600000000000400010002000000024e000000000200050000000300000058000300020000000245000000000400050000000300000070000000290000000100000017000000010000000c0000000100000002000000010000000b000000010000000000000001");
 }

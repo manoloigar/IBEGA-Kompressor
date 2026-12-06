@@ -49,6 +49,40 @@ public class CompressionFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessAsync_IbkFallback_WritesIbkAndKeepsOriginalBytes()
+    {
+        var pdfContent = "%PDF-1.7\ncontenido de prueba repetido "u8.ToArray()
+            .Concat(Enumerable.Repeat((byte)65, 2048)).ToArray();
+        var pdfPath = CreateTestFile(".pdf", pdfContent);
+        var originalHash = GetFileHash(pdfPath);
+
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [pdfPath],
+            OutputPath = Path.Combine(_testDir, "documento.pdf")
+        };
+
+        var result = await orchestrator.ProcessAsync(job, CompressionOptions.FromPower(CompressionPower.Maximum));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.EndsWith(".ibk", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(originalHash, GetFileHash(pdfPath));
+
+        var extractDir = Path.Combine(_testDir, "ibk_extracted");
+        await ibk.ExtractAsync(job.OutputPath, extractDir, CompressionOptions.Default);
+        var extracted = Directory.GetFiles(extractDir, "*", SearchOption.AllDirectories).Single();
+        Assert.Equal(originalHash, GetFileHash(extracted));
+    }
+
+    [Fact]
     public async Task ProcessAsync_FallbackToZip_GeneratesZipAndKeepsOriginalData()
     {
         // 1. Arrange
@@ -110,31 +144,51 @@ public class CompressionFallbackTests : IDisposable
     [Fact]
     public async Task ProcessAsync_Cancellation_DeletesZip()
     {
-        // 1. Arrange
-        var jpgPath = CreateTestFile(".jpg", new byte[1024 * 1024 * 5]); // 5MB to have time to cancel
+        // Un ZIP de ceros termina en menos de 5 ms en el runner de Windows,
+        // así que CancelAfter perdía la carrera y el trabajo quedaba completado.
+        var jpgPath = CreateTestFile(".jpg", [0x01, 0x02, 0x03]);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cts = new CancellationTokenSource();
+        var compressor = new Mock<ICompressionService>();
+        compressor.Setup(x => x.SupportedCategory).Returns(FileCategory.Archive);
+        compressor.Setup(x => x.CanProcess(It.IsAny<string>())).Returns(true);
+        compressor.Setup(x => x.CompressAsync(
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<string>(),
+                It.IsAny<CompressionOptions>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<IProgress<CompressionProgress>>()))
+            .Returns(async (
+                IReadOnlyList<string> _,
+                string compressedPath,
+                CompressionOptions _,
+                CancellationToken token,
+                IProgress<CompressionProgress>? _) =>
+            {
+                await File.WriteAllBytesAsync(compressedPath, [1, 2, 3, 4], token);
+                entered.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return CompressionResult.Successful(compressedPath, 3, 3, string.Empty, string.Empty, TimeSpan.Zero);
+            });
+
         var orchestrator = new CompressionOrchestrator(
             _categorizationService,
             _validationService,
             _tempFileManager,
-            new ICompressionService[] { _zipCompressionService },
-            _zipCompressionService);
+            new ICompressionService[] { compressor.Object },
+            compressor.Object);
 
         var output = Path.Combine(_testDir, "canceled_output.jpg");
-        var job = new CompressionJob { InputPaths = new[] { jpgPath }, OutputPath = output };
+        var job = new CompressionJob { InputPaths = [jpgPath], OutputPath = output };
 
-        var cts = new CancellationTokenSource();
-        
-        // Simular cancelación inyectada para detener en medio del proceso
-        cts.CancelAfter(5); // Muy rápido para intentar que se cancele durante compresión/validación
+        var running = orchestrator.ProcessAsync(job, cancellationToken: cts.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        var result = await running;
 
-        // 2. Act
-        var result = await orchestrator.ProcessAsync(job, cancellationToken: cts.Token);
-
-        // 3. Assert
         Assert.False(result.Success);
         Assert.Equal(CompressionJobStatus.Cancelled, job.Status);
-        
-        // El archivo final .zip NO debe existir (ni como temporal en testdir)
+
         var possibleZipOutput = Path.ChangeExtension(output, ".zip");
         Assert.False(File.Exists(possibleZipOutput));
         Assert.False(File.Exists(output));
@@ -251,6 +305,34 @@ public class CompressionFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessAsync_RealServicesSelection_PngAndPdfKeepOriginalExtension()
+    {
+        var pngPath = CreateTestFile(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var pdfPath = CreateTestFile(".pdf", "%PDF-1.7 not-valid"u8.ToArray());
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new PngCompressionService(), new PdfCompressionService(), ibk },
+            ibk);
+
+        var pngJob = new CompressionJob { InputPaths = [pngPath], OutputPath = Path.Combine(_testDir, "out.png") };
+        var pdfJob = new CompressionJob { InputPaths = [pdfPath], OutputPath = Path.Combine(_testDir, "out.pdf") };
+
+        var pngResult = await orchestrator.ProcessAsync(pngJob);
+        var pdfResult = await orchestrator.ProcessAsync(pdfJob);
+
+        Assert.False(pngResult.Success);
+        Assert.EndsWith(".png", pngJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(pngJob.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+
+        Assert.False(pdfResult.Success);
+        Assert.EndsWith(".pdf", pdfJob.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(pdfJob.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ProcessAsync_RealServicesSelection_OfficeUsesServiceAndNotZipFallback()
     {
         // 1. Arrange
@@ -274,5 +356,82 @@ public class CompressionFallbackTests : IDisposable
         Assert.False(docxResult.Success);
         Assert.EndsWith(".docx", docxJob.OutputPath, StringComparison.OrdinalIgnoreCase);
         Assert.False(docxJob.OutputPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_BmpUsesPngOutputAndNotIbkFallback()
+    {
+        var bmpPath = CreateTestFile(".bmp", [0x42, 0x4D, 0x00, 0x00]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new BmpCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [bmpPath],
+            OutputPath = Path.Combine(_testDir, "photo_compressed.bmp")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".png", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_WebpStaysWebpAndNotIbkFallback()
+    {
+        var webpPath = CreateTestFile(".webp", [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new WebpCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [webpPath],
+            OutputPath = Path.Combine(_testDir, "photo_compressed.webp")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".webp", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase));
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RealServicesSelection_TiffStaysTiffAndNotIbkFallback()
+    {
+        var tiffPath = CreateTestFile(".tif", [0x49, 0x49, 0x2A, 0x00]);
+        var ibk = new IbkContainerCompressionService();
+        var orchestrator = new CompressionOrchestrator(
+            _categorizationService,
+            _validationService,
+            _tempFileManager,
+            new ICompressionService[] { new TiffCompressionService(), ibk },
+            ibk);
+
+        var job = new CompressionJob
+        {
+            InputPaths = [tiffPath],
+            OutputPath = Path.Combine(_testDir, "scan_compressed.tif")
+        };
+
+        var result = await orchestrator.ProcessAsync(job);
+
+        Assert.False(result.Success);
+        Assert.EndsWith(".tif", job.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.False(job.OutputPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+        Assert.False(job.OutputPath.EndsWith(".ibk", StringComparison.OrdinalIgnoreCase));
     }
 }

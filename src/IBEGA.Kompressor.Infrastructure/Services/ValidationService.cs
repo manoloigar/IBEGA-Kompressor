@@ -7,7 +7,8 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 
 /// <summary>
 /// Implementación de IValidationService.
-/// Valida integridad de archivos usando SHA-256, tamaño y magic bytes.
+/// Valida integridad de archivos usando SHA-256, tamaño, magic bytes y,
+/// en los PDF, la coherencia de xref, objetos y trailer.
 /// </summary>
 public sealed class ValidationService : IValidationService
 {
@@ -30,7 +31,8 @@ public sealed class ValidationService : IValidationService
             [0x50, 0x4B, 0x05, 0x06],        // ZIP (empty)
             [0x50, 0x4B, 0x07, 0x08],        // ZIP (spanned)
             [0x37, 0x7A, 0xBC, 0xAF],        // 7z
-            [0x52, 0x61, 0x72, 0x21]         // RAR
+            [0x52, 0x61, 0x72, 0x21],        // RAR
+            [0x49, 0x42, 0x4B, 0x31]         // IBK1 (tar+zstd, opcionalmente cifrado)
         ],
         [FileCategory.Office] = [
             [0x50, 0x4B, 0x03, 0x04]         // Office (OOXML = ZIP)
@@ -117,16 +119,11 @@ public sealed class ValidationService : IValidationService
         }
         else if (expectedCategory == FileCategory.Archive)
         {
-            // Validación profunda para ZIP
-            try
-            {
-                using var archive = ZipFile.OpenRead(filePath);
-                var entries = archive.Entries.Count; // Acceder fuerza la lectura del directorio central
-            }
-            catch (Exception ex)
-            {
-                issues.Add($"El archivo ZIP está corrupto o es inválido: {ex.Message}");
-            }
+            await ValidateArchiveStructureAsync(filePath, issues, cancellationToken);
+        }
+        else if (expectedCategory == FileCategory.Pdf)
+        {
+            ValidatePdfStructure(filePath, issues);
         }
 
         var fileInfo = new FileInfo(filePath);
@@ -149,5 +146,68 @@ public sealed class ValidationService : IValidationService
         }
 
         return ValidationReport.Valid(filePath, fileInfo.Length, hash!);
+    }
+
+    private static void ValidatePdfStructure(string filePath, List<string> issues)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(filePath);
+            if (!PdfDocumentStructure.TryValidate(bytes, out var error))
+            {
+                issues.Add(error);
+            }
+        }
+        catch (Exception ex)
+        {
+            issues.Add($"No se pudo leer el PDF para validar su estructura: {ex.Message}");
+        }
+    }
+
+    private static async Task ValidateArchiveStructureAsync(
+        string filePath,
+        List<string> issues,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(filePath);
+        var prefix = new byte[4];
+        var read = await stream.ReadAsync(prefix.AsMemory(0, 4), cancellationToken);
+        if (read < 4)
+        {
+            issues.Add("El archivo de archivo está truncado.");
+            return;
+        }
+
+        if (IbkContainerFormat.HasMagic(prefix))
+        {
+            stream.Position = 0;
+            try
+            {
+                var header = IbkContainerFormat.ReadHeader(stream);
+                if (header.Encrypted && header.Iterations <= 0)
+                {
+                    issues.Add("El contenedor IBK cifrado no declara iteraciones KDF válidas.");
+                }
+            }
+            catch (Exception ex)
+            {
+                issues.Add($"El contenedor IBK está corrupto o es inválido: {ex.Message}");
+            }
+
+            return;
+        }
+
+        if (prefix[0] == 0x50 && prefix[1] == 0x4B)
+        {
+            try
+            {
+                using var archive = ZipFile.OpenRead(filePath);
+                _ = archive.Entries.Count;
+            }
+            catch (Exception ex)
+            {
+                issues.Add($"El archivo ZIP está corrupto o es inválido: {ex.Message}");
+            }
+        }
     }
 }

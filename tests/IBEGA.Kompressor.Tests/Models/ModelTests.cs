@@ -79,6 +79,50 @@ public class CompressionJobTests
 
         Assert.Equal("report.pdf", job.FileName);
     }
+
+    [Fact]
+    public void StatusDetail_Completed_ShowsSavings()
+    {
+        var job = new CompressionJob
+        {
+            InputPaths = ["a.bmp"],
+            OutputPath = "a.png",
+            OriginalSizeBytes = 1000,
+            CompressedSizeBytes = 400,
+            Status = CompressionJobStatus.Completed
+        };
+
+        Assert.Contains("Ahorro real 60%", job.StatusDetail);
+    }
+
+    [Fact]
+    public void StatusDetail_Pending_ShowsEstimateBeforeCompression()
+    {
+        var job = new CompressionJob
+        {
+            InputPaths = ["informe.pdf"],
+            OutputPath = "informe_compressed.pdf",
+            OriginalSizeBytes = 2048,
+            EstimatedSavingsPercent = 22
+        };
+
+        Assert.Contains("Ahorro estimado ~22%", job.StatusDetail);
+        Assert.DoesNotContain("Ahorro real", job.StatusDetail);
+    }
+
+    [Fact]
+    public void StatusDetail_Skipped_ShowsNoImprovement()
+    {
+        var job = new CompressionJob
+        {
+            InputPaths = ["secreto.pdf"],
+            OutputPath = "secreto_compressed.pdf",
+            Status = CompressionJobStatus.Skipped,
+            ErrorMessage = "Sin mejora"
+        };
+
+        Assert.Equal("Sin mejora", job.StatusDetail);
+    }
 }
 
 public class ValidationReportTests

@@ -14,6 +14,13 @@ public interface ICompressionService
     FileCategory SupportedCategory { get; }
 
     /// <summary>
+    /// True si este motor cifra la salida cuando <see cref="CompressionOptions.Password"/> tiene valor.
+    /// Los formatos que no pueden cifrarse dejan el valor por defecto y el orquestador los sustituye
+    /// por un contenedor que sí cifra, o rechaza el trabajo.
+    /// </summary>
+    bool CanEncrypt => false;
+
+    /// <summary>
     /// Comprime un archivo de entrada y escribe el resultado en la ruta de salida.
     /// </summary>
     /// <param name="inputPaths">Rutas de los archivos originales (NO se modifican).</param>

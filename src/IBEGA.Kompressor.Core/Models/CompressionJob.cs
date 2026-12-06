@@ -15,6 +15,14 @@ public sealed class CompressionJob : INotifyPropertyChanged
     private string? _errorMessage;
     private string? _currentFileProcessing;
     private double _currentFileProgress;
+    private long _compressedSizeBytes;
+    private int? _estimatedSavingsPercent;
+
+    /// <summary>
+    /// Contexto de la interfaz. Si hay uno, los avisos de cambio se publican ahí
+    /// para que la lista no reciba eventos desde un hilo del lote.
+    /// </summary>
+    public static SynchronizationContext? NotificationContext { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -46,11 +54,14 @@ public sealed class CompressionJob : INotifyPropertyChanged
             var firstDir = Path.GetDirectoryName(InputPaths[0]);
             if (!string.IsNullOrEmpty(firstDir) && InputPaths.All(p => Path.GetDirectoryName(p) == firstDir))
             {
-                return Path.GetFileName(firstDir) + ".zip";
+                return Path.GetFileName(firstDir) + ".ibk";
             }
-            return "Archive.zip";
+            return "Archive.ibk";
         }
     }
+
+    /// <summary>Texto que indica la cantidad de archivos/rutas seleccionadas.</summary>
+    public string FileCountText => InputPaths != null ? $"{InputPaths.Count} elemento(s)" : "0 elementos";
 
     /// <summary>Tamaño del archivo original en bytes.</summary>
     public long OriginalSizeBytes
@@ -59,8 +70,48 @@ public sealed class CompressionJob : INotifyPropertyChanged
         set => SetProperty(ref _originalSizeBytes, value);
     }
 
-    /// <summary>Texto que indica la cantidad de archivos/rutas seleccionadas.</summary>
-    public string FileCountText => InputPaths != null ? $"{InputPaths.Count} elemento(s)" : "0 elementos";
+    /// <summary>Tamaño del archivo comprimido en bytes (0 si aún no hay resultado).</summary>
+    public long CompressedSizeBytes
+    {
+        get => _compressedSizeBytes;
+        set => SetProperty(ref _compressedSizeBytes, value);
+    }
+
+    /// <summary>Ahorro previsto (0-90) antes de comprimir. Null si aún no se calculó.</summary>
+    public int? EstimatedSavingsPercent
+    {
+        get => _estimatedSavingsPercent;
+        set => SetProperty(ref _estimatedSavingsPercent, value);
+    }
+
+    /// <summary>Texto de estado para la lista (estimación, ahorro real, omisión o error).</summary>
+    public string StatusDetail
+    {
+        get
+        {
+            if (Status == CompressionJobStatus.Pending && EstimatedSavingsPercent is int estimate)
+            {
+                return OriginalSizeBytes > 0
+                    ? $"Ahorro estimado ~{estimate}% · {FormatBytes(OriginalSizeBytes)}"
+                    : $"Ahorro estimado ~{estimate}%";
+            }
+
+            return Status switch
+            {
+                CompressionJobStatus.Completed when CompressedSizeBytes > 0 && OriginalSizeBytes > 0
+                    => $"Ahorro real {Math.Round((1.0 - (double)CompressedSizeBytes / OriginalSizeBytes) * 100, 0)}% · {FormatBytes(CompressedSizeBytes)}",
+                CompressionJobStatus.Skipped => string.IsNullOrWhiteSpace(ErrorMessage)
+                    ? "Sin mejora"
+                    : ErrorMessage,
+                CompressionJobStatus.Failed => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : ErrorMessage,
+                CompressionJobStatus.Cancelled => "Cancelado",
+                CompressionJobStatus.Compressing => "Comprimiendo…",
+                CompressionJobStatus.Validating => "Validando…",
+                CompressionJobStatus.Categorizing => "Analizando…",
+                _ => "En cola"
+            };
+        }
+    }
 
     /// <summary>Momento en que se creó el trabajo.</summary>
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.Now;
@@ -97,7 +148,53 @@ public sealed class CompressionJob : INotifyPropertyChanged
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        Notify(propertyName);
+    }
+
+    private void Notify(string? propertyName)
+    {
+        var handler = PropertyChanged;
+        if (handler == null || propertyName == null)
+        {
+            return;
+        }
+
+        void Raise()
+        {
+            handler(this, new PropertyChangedEventArgs(propertyName));
+            if (propertyName is nameof(Status)
+                or nameof(ErrorMessage)
+                or nameof(CompressedSizeBytes)
+                or nameof(OriginalSizeBytes)
+                or nameof(EstimatedSavingsPercent))
+            {
+                handler(this, new PropertyChangedEventArgs(nameof(StatusDetail)));
+            }
+        }
+
+        var context = NotificationContext;
+        if (context != null && context != SynchronizationContext.Current)
+        {
+            context.Post(_ => Raise(), null);
+            return;
+        }
+
+        Raise();
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        var abs = Math.Abs(bytes);
+        string[] suffixes = ["B", "KB", "MB", "GB"];
+        var order = 0;
+        double size = abs;
+        while (size >= 1024 && order < suffixes.Length - 1)
+        {
+            order++;
+            size /= 1024;
+        }
+
+        return $"{size:0.##} {suffixes[order]}";
     }
 }
 

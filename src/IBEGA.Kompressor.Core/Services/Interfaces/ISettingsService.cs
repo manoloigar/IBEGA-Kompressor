@@ -23,6 +23,17 @@ public interface ISettingsService
     int DefaultQuality { get; set; }
 
     /// <summary>
+    /// Si es true, abre la carpeta de destino al terminar un lote con éxito.
+    /// </summary>
+    bool OpenOutputFolderWhenDone { get; set; }
+
+    /// <summary>
+    /// Aviso de la última carga. Es null si el archivo se leyó bien o todavía no existía.
+    /// Si el JSON estaba dañado, indica que quedó una copia .bak y que se usan los valores predeterminados.
+    /// </summary>
+    string? LoadWarning { get; }
+
+    /// <summary>
     /// Guarda la configuración actual a disco.
     /// </summary>
     Task SaveAsync();

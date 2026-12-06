@@ -9,10 +9,13 @@ namespace IBEGA.Kompressor.Infrastructure.Services;
 /// Servicio de compresión nativa en formato ZIP.
 /// Permite empaquetar múltiples archivos y carpetas.
 /// </summary>
-public sealed class ZipCompressionService : ICompressionService
+public sealed class ZipCompressionService : IArchiveContainerService
 {
     /// <inheritdoc />
     public FileCategory SupportedCategory => FileCategory.Archive;
+
+    /// <inheritdoc />
+    public string ArchiveExtension => ".zip";
 
     /// <inheritdoc />
     public async Task<CompressionResult> CompressAsync(
@@ -146,6 +149,36 @@ public sealed class ZipCompressionService : ICompressionService
             sw.Stop();
             return CompressionResult.Failure($"Error durante la compresión ZIP: {ex.Message}");
         }
+    }
+
+    /// <inheritdoc />
+    public bool CanExtract(string archivePath)
+    {
+        if (string.IsNullOrWhiteSpace(archivePath) || !File.Exists(archivePath))
+        {
+            return false;
+        }
+
+        var extension = Path.GetExtension(archivePath);
+        return extension.Equals(".zip", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
+    public bool RequiresPassword(string archivePath) => false;
+
+    /// <inheritdoc />
+    public async Task ExtractAsync(
+        string archivePath,
+        string destinationDirectory,
+        CompressionOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        cancellationToken.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(destinationDirectory);
+        await Task.Run(() => ZipFile.ExtractToDirectory(archivePath, destinationDirectory), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <inheritdoc />
