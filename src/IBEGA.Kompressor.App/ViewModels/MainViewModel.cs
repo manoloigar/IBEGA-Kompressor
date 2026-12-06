@@ -15,8 +15,11 @@ public partial class MainViewModel : ObservableObject
     private readonly ICompressionOrchestrator _orchestrator;
     private readonly ISettingsService _settingsService;
     private readonly IArchiveContainerService _archiveService;
+    private readonly IGrokAdvisor _grokAdvisor;
     private CancellationTokenSource? _cts;
     private int _uiEpoch;
+    private int _grokRequestId;
+    private bool _applyingGrokProfile;
 
     public ObservableCollection<CompressionJob> Jobs { get; } = [];
 
@@ -87,13 +90,18 @@ public partial class MainViewModel : ObservableObject
         {
             if (SetProperty(ref _powerIndex, value))
             {
+                if (!_applyingGrokProfile)
+                {
+                    Interlocked.Increment(ref _grokRequestId);
+                }
+
                 _settingsService.DefaultQuality = CompressionOptions.QualityFromPower(CurrentPower);
                 _ = _settingsService.SaveAsync();
                 OnPropertyChanged(nameof(PowerDescription));
                 if (!IsProcessing)
                 {
                     ApplySavingsEstimates();
-                    if (Jobs.Count > 0)
+                    if (Jobs.Count > 0 && !_applyingGrokProfile)
                     {
                         StatusMessage = BuildQueueStatus();
                     }
@@ -141,14 +149,30 @@ public partial class MainViewModel : ObservableObject
             ? "El .ibk se cifra con AES-256. Sin la clave no se abre."
             : "Sin clave: comprimido en local, no cifrado.";
 
+    private string? _grokSavingsNote;
+    public string? GrokSavingsNote
+    {
+        get => _grokSavingsNote;
+        private set => SetProperty(ref _grokSavingsNote, value);
+    }
+
+    /// <summary>
+    /// Hay clave y el usuario dejó activa la propuesta de potencia.
+    /// Sin clave es false y la cola no llama a Grok.
+    /// </summary>
+    public bool ShowGrokAssist =>
+        _grokAdvisor.IsConfigured && _settingsService.RecommendProfileWithGrok;
+
     public MainViewModel(
         ICompressionOrchestrator orchestrator,
         ISettingsService settingsService,
-        IArchiveContainerService archiveService)
+        IArchiveContainerService archiveService,
+        IGrokAdvisor grokAdvisor)
     {
         _orchestrator = orchestrator;
         _settingsService = settingsService;
         _archiveService = archiveService;
+        _grokAdvisor = grokAdvisor;
         _outputDirectory = settingsService.OutputDirectory ?? string.Empty;
         _powerIndex = (int)CompressionOptions.PowerFromQuality(settingsService.DefaultQuality);
     }
@@ -317,6 +341,86 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = BuildQueueStatus();
         CompressAllCommand.NotifyCanExecuteChanged();
         ClearCommand.NotifyCanExecuteChanged();
+        QueueGrokProfileAdvice();
+    }
+
+    private void QueueGrokProfileAdvice()
+    {
+        if (IsProcessing || Jobs.Count == 0 || !ShowGrokAssist)
+        {
+            return;
+        }
+
+        var requestId = Interlocked.Increment(ref _grokRequestId);
+        var paths = Jobs.SelectMany(job => job.InputPaths).ToArray();
+        var local = CurrentPower;
+        var model = _settingsService.GrokModelId;
+        _ = ApplyGrokProfileAsync(requestId, paths, local, model);
+    }
+
+    private async Task ApplyGrokProfileAsync(
+        int requestId,
+        string[] paths,
+        CompressionPower local,
+        string? model)
+    {
+        try
+        {
+            var stats = await Task.Run(() => GrokFileTypeDigest.Collect(paths)).ConfigureAwait(true);
+            if (requestId != Volatile.Read(ref _grokRequestId) || IsProcessing)
+            {
+                return;
+            }
+
+            var advice = await _grokAdvisor.RecommendProfileAsync(
+                stats,
+                local,
+                model,
+                enabled: true).ConfigureAwait(true);
+
+            if (requestId != Volatile.Read(ref _grokRequestId) || IsProcessing)
+            {
+                return;
+            }
+
+            if (advice.Status != GrokAdviceStatus.Applied)
+            {
+                if (advice.Status == GrokAdviceStatus.Fallback)
+                {
+                    StatusMessage = BuildQueueStatus() + " Grok no respondió; se mantiene la potencia local.";
+                }
+
+                return;
+            }
+
+            _applyingGrokProfile = true;
+            try
+            {
+                var index = (int)advice.Power;
+                if (PowerIndex != index)
+                {
+                    PowerIndex = index;
+                }
+            }
+            finally
+            {
+                _applyingGrokProfile = false;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(advice.Reason)
+                ? "Perfil sugerido para este lote."
+                : advice.Reason;
+            StatusMessage = $"Grok sugiere {PowerLabel(advice.Power)}: {reason}";
+        }
+        catch (Exception)
+        {
+            if (requestId != Volatile.Read(ref _grokRequestId) || IsProcessing)
+            {
+                return;
+            }
+
+            StatusMessage = BuildQueueStatus() + " Grok no respondió; se mantiene la potencia local.";
+        }
     }
 
     private void ApplySavingsEstimates()
@@ -406,6 +510,8 @@ public partial class MainViewModel : ObservableObject
         IsProcessing = true;
         CompletedCount = 0;
         TotalCount = Jobs.Count;
+        GrokSavingsNote = null;
+        Interlocked.Increment(ref _grokRequestId);
         _cts = new CancellationTokenSource();
         var ui = SynchronizationContext.Current;
         var previousNotifications = CompressionJob.NotificationContext;
@@ -475,10 +581,22 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
+            var cancelled = _cts.Token.IsCancellationRequested;
+            string? grokNote = null;
+            if (!cancelled
+                && _settingsService.SummarizeSavingsWithGrok
+                && _grokAdvisor.IsConfigured
+                && Results.Any(result => result.Success))
+            {
+                StatusMessage = "Resumiendo el ahorro con Grok…";
+                grokNote = await TrySummarizeSavingsAsync(jobs).ConfigureAwait(true);
+            }
+
+            GrokSavingsNote = grokNote;
             Interlocked.Increment(ref _uiEpoch);
             StatusMessage = _cts.Token.IsCancellationRequested
                 ? "Operación cancelada."
-                : BuildCompletionSummary();
+                : AppendGrokNote(BuildCompletionSummary(), grokNote);
 
             if (!_cts.Token.IsCancellationRequested
                 && _settingsService.OpenOutputFolderWhenDone
@@ -501,6 +619,46 @@ public partial class MainViewModel : ObservableObject
             _cts = null;
         }
     }
+
+    private async Task<string?> TrySummarizeSavingsAsync(IReadOnlyList<CompressionJob> jobs)
+    {
+        try
+        {
+            var successful = Results.Where(result => result.Success).ToArray();
+            var facts = new GrokSavingsFacts
+            {
+                Power = CurrentPower,
+                OriginalBytes = successful.Sum(result => result.OriginalSizeBytes),
+                CompressedBytes = successful.Sum(result => result.CompressedSizeBytes),
+                FileTypes = await Task.Run(
+                    () => GrokFileTypeDigest.Collect(jobs.SelectMany(job => job.InputPaths))).ConfigureAwait(true)
+            };
+            var advice = await _grokAdvisor.SummarizeSavingsAsync(
+                facts,
+                _settingsService.GrokModelId,
+                enabled: true,
+                _cts?.Token ?? CancellationToken.None).ConfigureAwait(true);
+            return advice.Applied ? advice.Summary : null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string AppendGrokNote(string summary, string? note)
+        => string.IsNullOrWhiteSpace(note) ? summary : summary + " " + note;
+
+    private static string PowerLabel(CompressionPower power) => power switch
+    {
+        CompressionPower.Fast => "Rápida",
+        CompressionPower.Maximum => "Máxima",
+        _ => "Equilibrada"
+    };
 
     private string BuildCompletionSummary()
     {
@@ -628,11 +786,13 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanClear))]
     private void Clear()
     {
+        Interlocked.Increment(ref _grokRequestId);
         Jobs.Clear();
         Results.Clear();
         CompletedCount = 0;
         TotalCount = 0;
         OverallProgress = 0;
+        GrokSavingsNote = null;
         StatusMessage = "Suelta archivos o elige una carpeta para empezar.";
         CompressAllCommand.NotifyCanExecuteChanged();
         ClearCommand.NotifyCanExecuteChanged();

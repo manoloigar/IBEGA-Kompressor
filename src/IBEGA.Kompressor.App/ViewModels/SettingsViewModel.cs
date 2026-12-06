@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using IBEGA.Kompressor.Core.Models;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.App.ViewModels;
@@ -7,16 +8,24 @@ namespace IBEGA.Kompressor.App.ViewModels;
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsService _settingsService;
+    private readonly IGrokApiKeyStore _grokKeys;
     private readonly MainViewModel _mainViewModel;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
 
-    public SettingsViewModel(ISettingsService settingsService, MainViewModel mainViewModel)
+    public SettingsViewModel(
+        ISettingsService settingsService,
+        MainViewModel mainViewModel,
+        IGrokApiKeyStore grokKeys)
     {
         _settingsService = settingsService;
         _mainViewModel = mainViewModel;
+        _grokKeys = grokKeys;
         _outputDirectory = settingsService.OutputDirectory ?? string.Empty;
         _powerIndex = (int)CompressionOptions.PowerFromQuality(settingsService.DefaultQuality);
         _openOutputFolderWhenDone = settingsService.OpenOutputFolderWhenDone;
+        _grokModelId = settingsService.GrokModelId;
+        _recommendProfileWithGrok = settingsService.RecommendProfileWithGrok;
+        _summarizeSavingsWithGrok = settingsService.SummarizeSavingsWithGrok;
     }
 
     private string _outputDirectory;
@@ -64,6 +73,128 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    private string _grokModelId;
+    public string GrokModelId
+    {
+        get => _grokModelId;
+        set
+        {
+            if (SetProperty(ref _grokModelId, value))
+            {
+                _settingsService.GrokModelId = value;
+                QueueSave();
+            }
+        }
+    }
+
+    private bool _recommendProfileWithGrok;
+    public bool RecommendProfileWithGrok
+    {
+        get => _recommendProfileWithGrok;
+        set
+        {
+            if (SetProperty(ref _recommendProfileWithGrok, value))
+            {
+                _settingsService.RecommendProfileWithGrok = value;
+                QueueSave();
+            }
+        }
+    }
+
+    private bool _summarizeSavingsWithGrok;
+    public bool SummarizeSavingsWithGrok
+    {
+        get => _summarizeSavingsWithGrok;
+        set
+        {
+            if (SetProperty(ref _summarizeSavingsWithGrok, value))
+            {
+                _settingsService.SummarizeSavingsWithGrok = value;
+                QueueSave();
+            }
+        }
+    }
+
+    public bool GrokControlsEnabled => _grokKeys.HasApiKey;
+
+    public bool HasStoredGrokKey => _grokKeys.HasStoredKey;
+
+    public string GrokHint
+    {
+        get
+        {
+            if (_grokKeys.HasEnvironmentKey)
+            {
+                return "Hay una clave en la variable XAI_API_KEY. No se muestra. "
+                    + "A Grok solo se envían tipos de archivo y tamaños, nunca el contenido. "
+                    + "Puedes apagar las propuestas aquí.";
+            }
+
+            if (_grokKeys.HasStoredKey)
+            {
+                return "Hay una clave guardada en este equipo (Administrador de credenciales o DPAPI). "
+                    + "No se muestra ni se escribe en los ajustes. "
+                    + "A Grok solo se envían tipos de archivo y tamaños.";
+            }
+
+            return "Sin clave de xAI, Kompressor no llama a Grok y comprime como siempre. "
+                + "Define XAI_API_KEY o guarda una clave aquí. Nunca se envía el contenido de los archivos.";
+        }
+    }
+
+    /// <summary>
+    /// Guarda la clave fuera del JSON de ajustes. Devuelve false si no se pudo, sin registrar la clave.
+    /// </summary>
+    public bool TrySaveGrokApiKey(string apiKey)
+    {
+        try
+        {
+            _grokKeys.SaveApiKey(apiKey);
+            NotifyGrokState();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            var safe = SecretText.Redact(ex.Message, apiKey);
+            StartupLog.Write(safe, "SettingsViewModel.GrokKey");
+            try
+            {
+                UserNotice.Show(
+                    "No se pudo guardar la clave de xAI.\n\n" + safe,
+                    NoticeKind.Warning);
+            }
+            catch (Exception noticeEx)
+            {
+                StartupLog.Write(SecretText.Redact(noticeEx.Message, apiKey), "SettingsViewModel.GrokKey notice");
+            }
+
+            return false;
+        }
+    }
+
+    public void ClearStoredGrokApiKey()
+    {
+        try
+        {
+            _grokKeys.ClearStoredApiKey();
+            NotifyGrokState();
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Write(ex.Message, "SettingsViewModel.GrokKeyClear");
+            try
+            {
+                UserNotice.Show(
+                    "No se pudo quitar la clave de xAI.\n\n" + ex.Message,
+                    NoticeKind.Warning);
+            }
+            catch (Exception noticeEx)
+            {
+                StartupLog.Write(noticeEx.Message, "SettingsViewModel.GrokKeyClear notice");
+            }
+        }
+    }
+
     public void SetOutputDirectory(string directory)
     {
         OutputDirectory = directory;
@@ -86,6 +217,33 @@ public sealed class SettingsViewModel : ObservableObject
             _openOutputFolderWhenDone = openFolder;
             OnPropertyChanged(nameof(OpenOutputFolderWhenDone));
         }
+
+        if (_grokModelId != _settingsService.GrokModelId)
+        {
+            _grokModelId = _settingsService.GrokModelId;
+            OnPropertyChanged(nameof(GrokModelId));
+        }
+
+        if (_recommendProfileWithGrok != _settingsService.RecommendProfileWithGrok)
+        {
+            _recommendProfileWithGrok = _settingsService.RecommendProfileWithGrok;
+            OnPropertyChanged(nameof(RecommendProfileWithGrok));
+        }
+
+        if (_summarizeSavingsWithGrok != _settingsService.SummarizeSavingsWithGrok)
+        {
+            _summarizeSavingsWithGrok = _settingsService.SummarizeSavingsWithGrok;
+            OnPropertyChanged(nameof(SummarizeSavingsWithGrok));
+        }
+
+        NotifyGrokState();
+    }
+
+    private void NotifyGrokState()
+    {
+        OnPropertyChanged(nameof(GrokHint));
+        OnPropertyChanged(nameof(GrokControlsEnabled));
+        OnPropertyChanged(nameof(HasStoredGrokKey));
     }
 
     /// <summary>

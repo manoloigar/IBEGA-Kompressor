@@ -32,6 +32,7 @@ public sealed partial class MainPage : Page
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         ProtectCheckBox.IsChecked = _viewModel.ProtectWithPassword;
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
+        UpdateGrokCaption();
         UpdateEmptyState();
         App.ExternalFilesArrived += OnExternalFilesArrived;
         Unloaded += OnUnloaded;
@@ -42,6 +43,7 @@ public sealed partial class MainPage : Page
         base.OnNavigatedTo(e);
         PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
         DestinationText.Text = _viewModel.OutputDirectoryDisplay;
+        UpdateGrokCaption();
         UpdateButtonStates();
         _ = TryOpenPendingIbkAsync();
         _ = EnqueueShellLaunchAsync();
@@ -341,6 +343,10 @@ public sealed partial class MainPage : Page
         var resultText = difference >= 0 ? "Ahorro" : "Incremento";
 
         ResultInfoBar.Message = $"Original: {FormatBytes(totalOriginal)} → Final: {FormatBytes(totalCompressed)} · {resultText}: {percentage:0.##}%";
+        if (!string.IsNullOrWhiteSpace(_viewModel.GrokSavingsNote))
+        {
+            ResultInfoBar.Message += " " + _viewModel.GrokSavingsNote;
+        }
     }
 
     private void ShowUserError(Exception ex)
@@ -387,6 +393,13 @@ public sealed partial class MainPage : Page
                 case nameof(MainViewModel.OutputDirectoryDisplay):
                     DestinationText.Text = _viewModel.OutputDirectoryDisplay;
                     break;
+                case nameof(MainViewModel.PowerIndex):
+                    if (PowerComboBox.SelectedIndex != _viewModel.PowerIndex)
+                    {
+                        PowerComboBox.SelectedIndex = _viewModel.PowerIndex;
+                    }
+
+                    break;
             }
         });
     }
@@ -403,6 +416,11 @@ public sealed partial class MainPage : Page
         ProtectCheckBox.IsEnabled = !_viewModel.IsProcessing;
         PowerComboBox.IsEnabled = !_viewModel.IsProcessing;
         UpdateEmptyState();
+    }
+
+    private void UpdateGrokCaption()
+    {
+        GrokCaption.Visibility = _viewModel.ShowGrokAssist ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateEmptyState()

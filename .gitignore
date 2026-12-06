@@ -67,5 +67,8 @@ $RECYCLE.BIN/
 ## Temp files created by IBEGA Kompressor
 .ibega-temp/
 
+## Claves locales de xAI. Nunca versionar.
+xai-key.bin
+
 ## Publish / installer output
 artifacts/

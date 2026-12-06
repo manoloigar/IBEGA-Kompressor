@@ -44,6 +44,39 @@
                           OffContent="No abrir la carpeta"
                           OnContent="Abrir la carpeta de destino"
                           Toggled="OnOpenFolderToggled" />
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Grok (opcional)"
+                           Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="GrokHintText"
+                           TextWrapping="Wrap"
+                           Foreground="#808080"
+                           Style="{StaticResource CaptionTextBlockStyle}" />
+                <PasswordBox x:Name="GrokKeyBox"
+                             PlaceholderText="Clave de api.x.ai" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SaveGrokKeyButton"
+                            Content="Guardar clave"
+                            Click="OnSaveGrokKeyClick" />
+                    <Button x:Name="ClearGrokKeyButton"
+                            Content="Quitar clave guardada"
+                            Click="OnClearGrokKeyClick" />
+                </StackPanel>
+                <TextBox x:Name="GrokModelBox"
+                         Header="Modelo"
+                         PlaceholderText="grok-4.7"
+                         TextChanged="OnGrokModelChanged" />
+                <ToggleSwitch x:Name="GrokProfileToggle"
+                              Header="Potencia del lote"
+                              OffContent="Usar la potencia local"
+                              OnContent="Pedir perfil a Grok"
+                              Toggled="OnGrokProfileToggled" />
+                <ToggleSwitch x:Name="GrokSummaryToggle"
+                              Header="Después de comprimir"
+                              OffContent="No resumir con Grok"
+                              OnContent="Resumir el ahorro con Grok"
+                              Toggled="OnGrokSummaryToggled" />
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>

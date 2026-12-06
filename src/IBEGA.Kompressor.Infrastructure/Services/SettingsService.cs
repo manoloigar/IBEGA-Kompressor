@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure.Services;
@@ -29,6 +30,15 @@ public sealed class SettingsService : ISettingsService
 
     /// <inheritdoc />
     public bool OpenOutputFolderWhenDone { get; set; }
+
+    /// <inheritdoc />
+    public string GrokModelId { get; set; } = GrokModelIds.Default;
+
+    /// <inheritdoc />
+    public bool RecommendProfileWithGrok { get; set; } = true;
+
+    /// <inheritdoc />
+    public bool SummarizeSavingsWithGrok { get; set; } = true;
 
     /// <inheritdoc />
     public string? LoadWarning { get; private set; }
@@ -68,7 +78,10 @@ public sealed class SettingsService : ISettingsService
                 OutputDirectory = OutputDirectory,
                 Language = Language,
                 DefaultQuality = DefaultQuality,
-                OpenOutputFolderWhenDone = OpenOutputFolderWhenDone
+                OpenOutputFolderWhenDone = OpenOutputFolderWhenDone,
+                GrokModelId = GrokModelId,
+                RecommendProfileWithGrok = RecommendProfileWithGrok,
+                SummarizeSavingsWithGrok = SummarizeSavingsWithGrok
             };
 
             var json = JsonSerializer.Serialize(data, JsonOptions);
@@ -130,6 +143,11 @@ public sealed class SettingsService : ISettingsService
             Language = data.Language ?? "es";
             DefaultQuality = data.DefaultQuality > 0 ? data.DefaultQuality : 55;
             OpenOutputFolderWhenDone = data.OpenOutputFolderWhenDone;
+            GrokModelId = string.IsNullOrWhiteSpace(data.GrokModelId)
+                ? GrokModelIds.Default
+                : data.GrokModelId.Trim();
+            RecommendProfileWithGrok = data.RecommendProfileWithGrok ?? true;
+            SummarizeSavingsWithGrok = data.SummarizeSavingsWithGrok ?? true;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -160,6 +178,9 @@ public sealed class SettingsService : ISettingsService
         Language = "es";
         DefaultQuality = 55;
         OpenOutputFolderWhenDone = false;
+        GrokModelId = GrokModelIds.Default;
+        RecommendProfileWithGrok = true;
+        SummarizeSavingsWithGrok = true;
         LoadWarning = backedUp
             ? "El archivo de ajustes estaba dañado. Se guardó una copia "
                 + Path.GetFileName(backupPath)
@@ -176,5 +197,8 @@ public sealed class SettingsService : ISettingsService
         public string? Language { get; set; }
         public int DefaultQuality { get; set; }
         public bool OpenOutputFolderWhenDone { get; set; }
+        public string? GrokModelId { get; set; }
+        public bool? RecommendProfileWithGrok { get; set; }
+        public bool? SummarizeSavingsWithGrok { get; set; }
     }
 }

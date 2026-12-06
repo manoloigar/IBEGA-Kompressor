@@ -81,6 +81,12 @@
                     <ComboBoxItem Content="Equilibrada" />
                     <ComboBoxItem Content="Máxima" />
                 </ComboBox>
+                <TextBlock x:Name="GrokCaption"
+                           Text="Grok propone la potencia según el tipo y el tamaño. El contenido no sale del equipo."
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="#808080" />
                 <CheckBox x:Name="ProtectCheckBox"
                           Content="Cifrar .ibk"
                           Checked="OnProtectChecked"

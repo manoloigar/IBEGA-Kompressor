@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using IBEGA.Kompressor.Core.Services;
 using IBEGA.Kompressor.Core.Services.Interfaces;
 
 namespace IBEGA.Kompressor.Infrastructure;
@@ -18,6 +19,9 @@ public static class ServiceRegistration
         services.AddSingleton<IValidationService, Services.ValidationService>();
         services.AddSingleton<IFileCategorizationService, Services.FileCategorizationService>();
         services.AddSingleton<ISettingsService, Services.SettingsService>();
+        services.AddSingleton<IGrokApiKeyStore, Services.WindowsGrokApiKeyStore>();
+        services.AddSingleton<IGrokChatClient, Services.XaiGrokChatClient>();
+        services.AddSingleton<IGrokAdvisor, GrokAdvisor>();
 
         services.AddSingleton<ICompressionService, Services.JpegCompressionService>();
         services.AddSingleton<ICompressionService, Services.PngCompressionService>();

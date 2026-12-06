@@ -28,6 +28,23 @@ public interface ISettingsService
     bool OpenOutputFolderWhenDone { get; set; }
 
     /// <summary>
+    /// Id de modelo de Grok. No es un secreto. Vacío o inválido equivale a grok-4.7 en la llamada.
+    /// </summary>
+    string GrokModelId { get; set; }
+
+    /// <summary>
+    /// Si es true y hay clave de xAI, Grok propone la potencia al encolar un lote.
+    /// Sin clave no cambia el comportamiento.
+    /// </summary>
+    bool RecommendProfileWithGrok { get; set; }
+
+    /// <summary>
+    /// Si es true y hay clave de xAI, Grok añade una frase al resumen de ahorro.
+    /// Sin clave no cambia el comportamiento.
+    /// </summary>
+    bool SummarizeSavingsWithGrok { get; set; }
+
+    /// <summary>
     /// Aviso de la última carga. Es null si el archivo se leyó bien o todavía no existía.
     /// Si el JSON estaba dañado, indica que quedó una copia .bak y que se usan los valores predeterminados.
     /// </summary>
