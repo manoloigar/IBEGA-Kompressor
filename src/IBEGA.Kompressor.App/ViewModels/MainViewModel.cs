@@ -520,7 +520,10 @@ public partial class MainViewModel : ObservableObject
         var options = CompressionOptions.FromQuality(
             _settingsService.DefaultQuality,
             ProtectWithPassword ? Password : null);
+        var runPower = CompressionOptions.PowerFromQuality(options.Quality);
         var jobs = Jobs.ToArray();
+        var batchPairs = new List<(CompressionJob Job, CompressionResult Result)>(jobs.Length);
+        var pairGate = new object();
         var degree = CompressionBatch.DegreeOfParallelism(Environment.ProcessorCount);
         var completed = 0;
         var epoch = Interlocked.Increment(ref _uiEpoch);
@@ -544,6 +547,11 @@ public partial class MainViewModel : ObservableObject
                     }
 
                     var result = await _orchestrator.ProcessAsync(job, options, token, progress);
+                    lock (pairGate)
+                    {
+                        batchPairs.Add((job, result));
+                    }
+
                     job.CompressedSizeBytes = result.CompressedSizeBytes;
                     var done = Interlocked.Increment(ref completed);
                     if (ui != null)
@@ -582,14 +590,15 @@ public partial class MainViewModel : ObservableObject
             }
 
             var cancelled = _cts.Token.IsCancellationRequested;
+            var successfulThisRun = batchPairs.Where(pair => pair.Result.Success).ToArray();
             string? grokNote = null;
             if (!cancelled
                 && _settingsService.SummarizeSavingsWithGrok
                 && _grokAdvisor.IsConfigured
-                && Results.Any(result => result.Success))
+                && successfulThisRun.Length > 0)
             {
                 StatusMessage = "Resumiendo el ahorro con Grok…";
-                grokNote = await TrySummarizeSavingsAsync(jobs).ConfigureAwait(true);
+                grokNote = await TrySummarizeSavingsAsync(successfulThisRun, runPower).ConfigureAwait(true);
             }
 
             GrokSavingsNote = grokNote;
@@ -620,18 +629,20 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task<string?> TrySummarizeSavingsAsync(IReadOnlyList<CompressionJob> jobs)
+    private async Task<string?> TrySummarizeSavingsAsync(
+        IReadOnlyList<(CompressionJob Job, CompressionResult Result)> successfulThisRun,
+        CompressionPower runPower)
     {
         try
         {
-            var successful = Results.Where(result => result.Success).ToArray();
             var facts = new GrokSavingsFacts
             {
-                Power = CurrentPower,
-                OriginalBytes = successful.Sum(result => result.OriginalSizeBytes),
-                CompressedBytes = successful.Sum(result => result.CompressedSizeBytes),
+                Power = runPower,
+                OriginalBytes = successfulThisRun.Sum(pair => pair.Result.OriginalSizeBytes),
+                CompressedBytes = successfulThisRun.Sum(pair => pair.Result.CompressedSizeBytes),
                 FileTypes = await Task.Run(
-                    () => GrokFileTypeDigest.Collect(jobs.SelectMany(job => job.InputPaths))).ConfigureAwait(true)
+                    () => GrokFileTypeDigest.Collect(
+                        successfulThisRun.SelectMany(pair => pair.Job.InputPaths))).ConfigureAwait(true)
             };
             var advice = await _grokAdvisor.SummarizeSavingsAsync(
                 facts,
